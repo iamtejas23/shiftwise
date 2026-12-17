@@ -79,7 +79,9 @@ Section headings are `secondary` semibold muted in sentence case. No eyebrows, n
 
 ## Icons
 
-Ionicons, outline variants only (the `IconName` type enforces it), at 20 or 24dp. Icons are decorative inside labelled pressables. Emoji appear only where the user chose them (shift icon, custom holiday art). The festival artwork in `assets/festival-icons/` is the only illustration. The CloudGrains logo (`assets/brand/`, light and dark variants) appears only in Settings → About; its orange is brand artwork and is exempt from the "colour means a shift" rule.
+Ionicons, outline variants only (the `IconName` type enforces it), at 20 or 24dp. Icons are decorative inside labelled pressables. Emoji appear only where the user chose them (shift icon, custom holiday art).
+
+Shift types have their own drawn set in the same outline style (1.5 stroke on a 24 grid, round ends), in `assets/icons/shift/`: morning sunrise, afternoon sun, evening sunset, night moon with stars, custom clock. They're rendered by `ShiftIcon` / `ShiftKindIcon` through `expo-image` `tintColor`, always in the shift's colour (ink-on-ink chips use `onInk`; turned-off shifts use `inkMuted`). A user-chosen emoji replaces the drawn icon; the old type-default emojis never show. The festival artwork in `assets/festival-icons/` is the only illustration. The CloudGrains logo (`assets/brand/`, light and dark variants) appears only in Settings → About; its orange is brand artwork and is exempt from the "colour means a shift" rule.
 
 ## Components (`components/ui/`)
 
@@ -93,6 +95,8 @@ Ionicons, outline variants only (the `IconName` type enforces it), at 20 or 24dp
 | `Sheet` | Bottom sheet; Back and close dismiss; optional pinned footer |
 | `TimeBand` | The signature band |
 | `Icon` | Outline-only wrapper |
+| `ShiftIcon` | A shift's type icon in its colour, or the emoji the user chose |
+| `DayDial` (`components/break/`) | The time band bent into a 24-hour ring: 96 ticks of 15 min in shift colours, the break in ink, a now dot, countdown in the centre. One entrance (turns 30° into place, 250ms, skipped with reduced motion) |
 
 Every pressable has a role, a label, a pressed state and a target of at least 48dp.
 

@@ -6,6 +6,7 @@ import { DatePickerSheet } from '@/components/roster/date-picker-sheet';
 import { TimePickerSheet } from '@/components/roster/time-picker-sheet';
 import { WeekdaySelector } from '@/components/roster/weekday-selector';
 import { Button } from '@/components/ui/button';
+import { ShiftKindIcon } from '@/components/ui/shift-icon';
 import { Chip } from '@/components/ui/chip';
 import { Icon } from '@/components/ui/icon';
 import { ListGroup, ListRow, SwitchRow } from '@/components/ui/list-row';
@@ -144,7 +145,13 @@ export function ShiftEditorModal({ onClose, onDelete, onSave, shift, visible }: 
             <Chip
               key={kind}
               label={getShiftKindPreset(kind).label}
-              dotColor={theme.shift[SHIFT_KIND_COLOR_KEY[kind]]}
+              leading={
+                <ShiftKindIcon
+                  kind={kind}
+                  size={20}
+                  color={shift.kind === kind ? theme.color.onInk : theme.shift[SHIFT_KIND_COLOR_KEY[kind]]}
+                />
+              }
               selected={shift.kind === kind}
               onPress={() => applyKind(kind)}
             />
@@ -299,7 +306,10 @@ export function ShiftEditorModal({ onClose, onDelete, onSave, shift, visible }: 
             <SectionTitle>Icon</SectionTitle>
             <View accessibilityRole="radiogroup" style={styles.wrapRow}>
               <Chip
-                label="None"
+                label="Type icon"
+                leading={
+                  <ShiftKindIcon kind={shift.kind} size={20} color={!chosenEmoji ? theme.color.onInk : color} />
+                }
                 selected={!chosenEmoji}
                 onPress={() => onSave({ emoji: getShiftKindPreset(shift.kind).emoji })}
               />
@@ -326,7 +336,13 @@ export function ShiftEditorModal({ onClose, onDelete, onSave, shift, visible }: 
             <View accessibilityRole="radiogroup" style={styles.wrapRow}>
               <Chip
                 label="Match type"
-                dotColor={theme.shift[kindColorKey]}
+                leading={
+                  <ShiftKindIcon
+                    kind={shift.kind}
+                    size={20}
+                    color={isAutoColor ? theme.color.onInk : theme.shift[kindColorKey]}
+                  />
+                }
                 selected={isAutoColor}
                 onPress={() => onSave({ color: getShiftKindPreset(shift.kind).color })}
               />

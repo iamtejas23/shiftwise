@@ -1,6 +1,10 @@
 import { WEEKDAY_HEADERS } from '@/constants/roster';
 import { formatDateKey, parseDateKey } from '@/lib/roster-dates';
-import { eachDateKeyInRange } from '@/lib/roster-shift-dates';
+import {
+  eachDateKeyInRange,
+  MAX_SHIFT_RANGE_DAYS,
+  normalizeShiftDateRange,
+} from '@/lib/roster-shift-dates';
 import type { RosterShift, Weekday } from '@/types/roster';
 
 export const ALL_WEEKDAYS: Weekday[] = [0, 1, 2, 3, 4, 5, 6];
@@ -63,8 +67,28 @@ export function formatWeekdaysSummary(weekdays: Weekday[]) {
   return normalized.map((day) => WEEKDAY_HEADERS[day]).join(', ');
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Same answer as `eachShiftOccurrenceDateKeys(shift).includes(dateKey)`, including the
+ * 62-day cap, without building the whole list. The calendar asks this thousands of times.
+ */
 export function shiftOccursOnDate(shift: RosterShift, dateKey: string) {
-  return eachShiftOccurrenceDateKeys(shift).includes(dateKey);
+  const { date: startKey, endDate: endKey } = normalizeShiftDateRange(shift.date, shift.endDate);
+  if (dateKey < startKey || dateKey > endKey) {
+    return false;
+  }
+  const day = parseDateKey(dateKey);
+  const start = parseDateKey(startKey);
+  if (!day || !start) {
+    return false;
+  }
+  // Round so a daylight-saving day (23 or 25 hours) still counts as one day.
+  const offset = Math.round((day.getTime() - start.getTime()) / DAY_MS);
+  if (offset < 0 || offset >= MAX_SHIFT_RANGE_DAYS) {
+    return false;
+  }
+  return normalizeWeekdays(shift.weekdays).includes(day.getDay() as Weekday);
 }
 
 export function countDaysInShiftRange(shift: RosterShift) {

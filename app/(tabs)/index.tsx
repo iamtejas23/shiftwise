@@ -1,21 +1,23 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { DayDial } from '@/components/break/day-dial';
 import { FestivalIcon } from '@/components/holidays/festival-icon';
 import { Button } from '@/components/ui/button';
 import { Chip } from '@/components/ui/chip';
 import { Icon, type IconName } from '@/components/ui/icon';
 import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { Screen } from '@/components/ui/screen';
+import { ShiftIcon } from '@/components/ui/shift-icon';
 import { Text } from '@/components/ui/text';
-import { TimeBand } from '@/components/ui/time-band';
 import {
   DURATION_STEP_MINUTES,
   MAX_DURATION_MINUTES,
   MIN_DURATION_MINUTES,
   PRESET_DURATIONS,
 } from '@/constants/afk';
-import { radius, space, touch } from '@/constants/tokens';
+import { radius, space } from '@/constants/tokens';
 import { useAfkTimer } from '@/hooks/use-afk-timer';
+import { useBreakStatusNotification } from '@/hooks/use-break-status-notification';
 import { useHolidays } from '@/hooks/use-holidays';
 import { useNow } from '@/hooks/use-now';
 import { useRosterShifts } from '@/hooks/use-roster-shifts';
@@ -35,9 +37,19 @@ const LEAD: Record<string, string> = {
   complete: 'Break over',
 };
 
+const DIAL_MAX = 340;
+
+function greetingFor(hour: number) {
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
 export default function BreakScreen() {
   const theme = useTheme();
+  const { width } = useWindowDimensions();
   const timer = useAfkTimer();
+  useBreakStatusNotification(timer);
   const holidayStore = useHolidays();
   const shifts = useRosterShifts();
   const now = useNow(timer.status === 'running' ? 1_000 : 30_000);
@@ -46,27 +58,40 @@ export default function BreakScreen() {
   const todaysHolidays = (holidayStore.holidays ?? []).filter((holiday) => holiday.date === todayKey);
   const isRunning = timer.status === 'running';
   const isActive = isRunning || timer.status === 'paused';
-  const durationMs = timer.durationMinutes * 60_000;
   const endsAt = isRunning ? now.getTime() + timer.remainingMs : null;
+  const dialSize = Math.min(width - space.lg * 2, DIAL_MAX);
 
-  // Today's shifts, with the break cut into them.
-  const current = findCurrentOrNextShift(shifts, now);
-  const onShift = current?.isNow ? current.occurrence : null;
-  const segments = daySegments(shifts, todayKey)
-    .filter((segment) => segment.shift.enabled)
-    .map((segment, index) => ({
-      key: `${segment.shift.id}-${index}`,
-      start: segment.start,
-      end: segment.end,
-      color: resolveShiftColor(segment.shift, theme),
-      fromPreviousDay: segment.fromPreviousDay,
-      intoNextDay: segment.intoNextDay,
-    }));
+  // Today's shifts on the dial.
+  const todaySegments = daySegments(shifts, todayKey).filter((segment) => segment.shift.enabled);
+  const segments = todaySegments.map((segment, index) => ({
+    key: `${segment.shift.id}-${index}`,
+    start: segment.start,
+    end: segment.end,
+    color: resolveShiftColor(segment.shift, theme),
+  }));
   const nowMinute = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
-  const breakStart = nowMinute - (isActive ? timer.elapsedMs / 60_000 : 0);
-  const highlight = segments.length
-    ? { start: breakStart, end: Math.min(breakStart + durationMs / 60_000, 24 * 60) }
-    : null;
+  // The break in ink: where it would land if started now, or where it actually is.
+  const breakWindow =
+    timer.status === 'complete'
+      ? null
+      : {
+          start: nowMinute - (isActive ? timer.elapsedMs / 60_000 : 0),
+          length: timer.durationMinutes,
+        };
+
+  // Today's line: on shift, the next shift today, or a day off.
+  const found = findCurrentOrNextShift(shifts, now);
+  const todayShift = found && (found.isNow || found.occurrence.dateKey === todayKey) ? found : null;
+  const shiftLine = todayShift
+    ? todayShift.isNow
+      ? `On shift until ${formatClockTime(todayShift.occurrence.endMs)}${
+          formatDateKey(new Date(todayShift.occurrence.endMs)) !== todayKey ? ' tomorrow' : ''
+        }`
+      : `Next: ${todayShift.occurrence.shift.startTime} – ${todayShift.occurrence.shift.endTime}`
+    : todaySegments.length
+      ? 'No more shifts today'
+      : 'Day off';
+  const shiftName = todayShift ? todayShift.occurrence.shift.name : null;
 
   const primary: { label: string; icon: IconName; onPress: () => void } = isRunning
     ? { label: 'Pause', icon: 'pause-outline', onPress: () => void timer.pause() }
@@ -75,16 +100,19 @@ export default function BreakScreen() {
       : { label: 'Start', icon: 'play-outline', onPress: () => void timer.start() };
 
   const subline = isRunning
-    ? `of ${timer.durationMinutes} min · ends ${endsAt ? formatClockTime(endsAt) : ''}`
+    ? `ends ${endsAt ? formatClockTime(endsAt) : ''}`
     : timer.status === 'paused'
-      ? `${timer.remainingSummary} left of ${timer.durationMinutes} min`
+      ? `of ${timer.durationMinutes} min`
       : timer.status === 'complete'
-        ? `${timer.durationMinutes} min break finished`
+        ? `${timer.durationMinutes} min done`
         : null;
+
+  const dialLabel = `Today from midnight to midnight. ${
+    segments.length ? 'Shifts shown in colour. ' : 'No shifts today. '
+  }${breakWindow ? 'The break is shown in dark.' : ''}`;
 
   return (
     <Screen
-      title="Break"
       loading={!timer.isReady}
       footer={
         <View style={styles.actions}>
@@ -100,85 +128,69 @@ export default function BreakScreen() {
           />
         </View>
       }>
-      <View style={styles.clock}>
-        <Text variant="secondary" weight="medium" tone="muted">
-          {LEAD[timer.status]}
-        </Text>
-        <Text
-          variant="hero"
-          tabular
-          accessibilityLabel={`${LEAD[timer.status]}: ${timer.remainingSummary}`}
-          accessibilityRole="timer">
-          {timer.countdownLabel}
-        </Text>
-        {subline ? <Text tone="muted">{subline}</Text> : null}
+      <View style={styles.hero}>
+        <View style={styles.today}>
+          <Text variant="title" accessibilityRole="header">
+            {greetingFor(now.getHours())}
+          </Text>
+          <View style={styles.line}>
+            {todayShift ? (
+              <ShiftIcon shift={todayShift.occurrence.shift} size={20} />
+            ) : (
+              <Icon name="cafe-outline" color={theme.color.inkMuted} size={20} />
+            )}
+            <Text tone="muted" tabular numberOfLines={1} style={styles.flex}>
+              {shiftLine}
+              {shiftName ? ` · ${shiftName}` : ''}
+            </Text>
+          </View>
+          {todaysHolidays.length ? (
+            <View style={styles.line}>
+              {todaysHolidays[0].icon ? <FestivalIcon icon={todaysHolidays[0].icon} size={20} /> : null}
+              <Text tone="muted" numberOfLines={1} style={styles.flex}>
+                {todaysHolidays.map((holiday) => holiday.name).join(', ')}
+              </Text>
+            </View>
+          ) : null}
+        </View>
 
-        <View
-          accessibilityLabel={`${timer.progressPercent}% of the break used`}
-          accessibilityRole="progressbar"
-          accessibilityValue={{ min: 0, max: 100, now: timer.progressPercent }}
-          style={[styles.progressTrack, { backgroundColor: theme.color.track }]}>
-          <View
-            style={[
-              styles.progressFill,
-              { backgroundColor: theme.color.ink, width: `${Math.min(100, timer.progress * 100)}%` },
-            ]}
-          />
+        <View style={styles.dialWrap}>
+          <DayDial
+            size={dialSize}
+            segments={segments}
+            nowMinute={nowMinute}
+            breakWindow={breakWindow}
+            accessibilityLabel={dialLabel}>
+            <Text variant="secondary" weight="medium" tone="muted" align="center">
+              {LEAD[timer.status]}
+            </Text>
+            <Text
+              variant="hero"
+              tabular
+              align="center"
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              accessibilityLabel={`${LEAD[timer.status]}: ${timer.remainingSummary}`}
+              accessibilityRole="timer">
+              {timer.countdownLabel}
+            </Text>
+            {subline ? (
+              <Text tone="muted" tabular align="center" numberOfLines={1}>
+                {subline}
+              </Text>
+            ) : null}
+          </DayDial>
         </View>
 
         {isRunning ? (
-          <Text variant="secondary" tone="muted" accessibilityLiveRegion="polite">
+          <Text variant="secondary" tone="muted" align="center" accessibilityLiveRegion="polite">
             Next reminder in {timer.nextReminderSummary}
           </Text>
         ) : null}
       </View>
 
-      {segments.length ? (
-        <View style={styles.block}>
-          <View style={styles.rowBetween}>
-            <Text variant="secondary" weight="semibold" tone="muted">
-              Today
-            </Text>
-            {onShift ? (
-              <Text variant="secondary" tone="muted" tabular>
-                Shift ends {formatClockTime(onShift.endMs)}
-              </Text>
-            ) : null}
-          </View>
-          <TimeBand
-            segments={segments}
-            height={16}
-            nowMinute={isActive ? null : nowMinute}
-            highlight={highlight}
-            showHours
-            accessibilityLabel={
-              onShift
-                ? `Today's shift ends at ${formatClockTime(onShift.endMs)}. Break shown in dark.`
-                : "Today's shifts, with the break shown in dark"
-            }
-          />
-        </View>
-      ) : null}
-
       {timer.canEditDuration ? (
         <View style={styles.block}>
-          <View style={styles.stepper}>
-            <StepButton
-              icon="remove-outline"
-              label={`${DURATION_STEP_MINUTES} minutes less`}
-              disabled={timer.durationMinutes <= MIN_DURATION_MINUTES}
-              onPress={() => timer.nudgeDuration(-DURATION_STEP_MINUTES)}
-            />
-            <Text variant="title" tabular align="center" style={styles.stepValue} accessibilityLiveRegion="polite">
-              {timer.durationMinutes} min
-            </Text>
-            <StepButton
-              icon="add-outline"
-              label={`${DURATION_STEP_MINUTES} minutes more`}
-              disabled={timer.durationMinutes >= MAX_DURATION_MINUTES}
-              onPress={() => timer.nudgeDuration(DURATION_STEP_MINUTES)}
-            />
-          </View>
           <View accessibilityRole="radiogroup" style={styles.presets}>
             {PRESET_DURATIONS.map((minutes) => (
               <Chip
@@ -191,15 +203,23 @@ export default function BreakScreen() {
               />
             ))}
           </View>
-        </View>
-      ) : null}
-
-      {todaysHolidays.length ? (
-        <View style={styles.holiday}>
-          {todaysHolidays[0].icon ? <FestivalIcon icon={todaysHolidays[0].icon} size={24} /> : null}
-          <Text tone="muted" style={styles.flex}>
-            {todaysHolidays.map((holiday) => holiday.name).join(', ')} today
-          </Text>
+          <View style={styles.stepper}>
+            <StepButton
+              icon="remove-outline"
+              label={`${DURATION_STEP_MINUTES} minutes less`}
+              disabled={timer.durationMinutes <= MIN_DURATION_MINUTES}
+              onPress={() => timer.nudgeDuration(-DURATION_STEP_MINUTES)}
+            />
+            <Text variant="title" tabular align="center" style={styles.flex} accessibilityLiveRegion="polite">
+              {timer.durationMinutes} min
+            </Text>
+            <StepButton
+              icon="add-outline"
+              label={`${DURATION_STEP_MINUTES} minutes more`}
+              disabled={timer.durationMinutes >= MAX_DURATION_MINUTES}
+              onPress={() => timer.nudgeDuration(DURATION_STEP_MINUTES)}
+            />
+          </View>
         </View>
       ) : null}
 
@@ -263,35 +283,28 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  clock: {
+  hero: {
+    gap: space.lg,
+  },
+  today: {
     gap: space.xs,
-    paddingTop: space.lg,
   },
-  progressTrack: {
-    borderRadius: radius.band,
-    height: 8,
-    marginTop: space.lg,
-    overflow: 'hidden',
+  line: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space.sm,
+    minHeight: 24,
   },
-  progressFill: {
-    borderRadius: radius.band,
-    height: '100%',
+  dialWrap: {
+    alignItems: 'center',
   },
   block: {
     gap: space.md,
-  },
-  rowBetween: {
-    alignItems: 'baseline',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
   },
   stepper: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: space.lg,
-  },
-  stepValue: {
-    flex: 1,
   },
   stepButton: {
     alignItems: 'center',
@@ -307,12 +320,6 @@ const styles = StyleSheet.create({
   presets: {
     flexDirection: 'row',
     gap: space.sm,
-  },
-  holiday: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: space.sm,
-    minHeight: touch.min,
   },
   actions: {
     alignItems: 'center',

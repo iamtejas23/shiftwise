@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import type { ShiftTemplateId } from '@/constants/shift-templates';
@@ -7,7 +7,8 @@ import {
   buildShiftFromTemplate,
   getTemplateRangeEndDateKey,
 } from '@/lib/generate-shift-template';
-import { removeShiftsTouchingDateRange } from '@/lib/roster-shift-overlap';
+import { carveDateRangeFromShifts } from '@/lib/roster-shift-overlap';
+import { clampShiftDateRange } from '@/lib/roster-shift-dates';
 import { importRosterBackupText, type RosterBackupImportResult } from '@/lib/roster-backup';
 import { createEmptyShift, loadRosterData, saveRosterData } from '@/lib/roster-storage';
 import type { Weekday } from '@/types/roster';
@@ -42,27 +43,81 @@ export function useRoster() {
     }
   }, []);
 
-  const persist = useCallback(
-    async (next: RosterData) => {
+  // The latest roster, readable synchronously. Every change builds on this rather than on the
+  // copy captured at the last render, so quick successive edits can't overwrite each other.
+  const dataRef = useRef<RosterData | null>(null);
+  // Saves run one after another, in the order the changes were made.
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  // One reminder sync at a time; changes made during a sync are coalesced into one more pass.
+  const syncRef = useRef<{ running: boolean; pending: RosterData | null }>({
+    running: false,
+    pending: null,
+  });
+
+  const runSyncQueue = useCallback(async () => {
+    const queue = syncRef.current;
+    if (queue.running) {
+      return;
+    }
+    queue.running = true;
+    try {
+      while (queue.pending) {
+        const target = queue.pending;
+        queue.pending = null;
+        setSyncStatus('syncing');
+        let result: SyncResult;
+        try {
+          result = await syncRosterNotificationsAsync(target.shifts, target.remindersEnabled);
+        } catch {
+          result = 'failed';
+        }
+        // A newer roster is waiting: its result is the one that matters.
+        if (!queue.pending) {
+          applySyncResult(result);
+        }
+      }
+    } finally {
+      queue.running = false;
+    }
+  }, [applySyncResult]);
+
+  const queueSync = useCallback(
+    (next: RosterData) => {
+      syncRef.current.pending = next;
+      void runSyncQueue();
+    },
+    [runSyncQueue]
+  );
+
+  /** Applies `update` to the latest roster, shows it at once, saves it, then resyncs reminders. */
+  const commit = useCallback(
+    async (update: (current: RosterData) => RosterData): Promise<RosterData | null> => {
+      const current = dataRef.current;
+      if (!current) {
+        return null;
+      }
+      const next = update(current);
+      dataRef.current = next;
       setData(next);
-      setSyncStatus('syncing');
-      try {
-        await saveRosterData(next);
-      } catch {
+
+      const saved = saveChainRef.current
+        .then(() => saveRosterData(next))
+        .then(
+          () => true,
+          () => false
+        );
+      saveChainRef.current = saved.then(() => undefined);
+
+      if (!(await saved)) {
         setSyncStatus('error');
         setSyncMessage('Could not save the roster on this device. Tap here to retry.');
-        return;
+        return next;
       }
-
-      let result: SyncResult;
-      try {
-        result = await syncRosterNotificationsAsync(next.shifts, next.remindersEnabled);
-      } catch {
-        result = 'failed';
-      }
-      applySyncResult(result);
+      // Sync whatever is newest by now, which may include later edits.
+      queueSync(dataRef.current ?? next);
+      return next;
     },
-    [applySyncResult]
+    [queueSync]
   );
 
   useEffect(() => {
@@ -70,134 +125,115 @@ export function useRoster() {
 
     void (async () => {
       const loaded = await loadRosterData();
-      if (!active) {
+      if (!active || dataRef.current) {
         return;
       }
-
+      dataRef.current = loaded;
       setData(loaded);
-      setSyncStatus('syncing');
-      let result: SyncResult;
-      try {
-        result = await syncRosterNotificationsAsync(loaded.shifts, loaded.remindersEnabled);
-      } catch {
-        result = 'failed';
-      }
-      if (!active) {
-        return;
-      }
-      applySyncResult(result);
+      queueSync(loaded);
     })();
 
     return () => {
       active = false;
     };
-  }, [applySyncResult]);
+  }, [queueSync]);
 
   const updateShift = useCallback(
     async (shiftId: string, patch: Partial<RosterShift>) => {
-      if (!data) {
-        return;
-      }
-      const next: RosterData = {
-        ...data,
-        shifts: data.shifts.map((shift) =>
-          shift.id === shiftId ? { ...shift, ...patch } : shift
-        ),
-      };
-      await persist(next);
+      await commit((current) => ({
+        ...current,
+        shifts: current.shifts.map((shift) => {
+          if (shift.id !== shiftId) {
+            return shift;
+          }
+          const merged = { ...shift, ...patch };
+          if (patch.date === undefined && patch.endDate === undefined) {
+            return merged;
+          }
+          // Keep "Until" within the 62 days the roster can show and remind for.
+          return { ...merged, ...clampShiftDateRange(merged.date, merged.endDate) };
+        }),
+      }));
     },
-    [data, persist]
+    [commit]
   );
 
   const addShift = useCallback(
     async (date: string): Promise<string | null> => {
-      if (!data) {
+      const current = dataRef.current;
+      if (!current) {
         return null;
       }
-      const shift = createEmptyShift(data.shifts.length, date);
-      const next: RosterData = {
-        ...data,
-        shifts: [...data.shifts, shift],
-      };
-      // Return at once so the editor opens without waiting for the notification resync.
-      void persist(next);
+      const shift = createEmptyShift(current.shifts.length, date);
+      // Return at once so the editor opens without waiting for the save and resync.
+      void commit((latest) => ({ ...latest, shifts: [...latest.shifts, shift] }));
       return shift.id;
     },
-    [data, persist]
+    [commit]
   );
 
   const removeShift = useCallback(
     async (shiftId: string) => {
-      if (!data) {
-        return;
-      }
-      const next: RosterData = {
-        ...data,
-        shifts: data.shifts.filter((shift) => shift.id !== shiftId),
-      };
-      await persist(next);
+      await commit((current) => ({
+        ...current,
+        shifts: current.shifts.filter((shift) => shift.id !== shiftId),
+      }));
     },
-    [data, persist]
+    [commit]
   );
 
   const setRemindersEnabled = useCallback(
     async (enabled: boolean) => {
-      if (!data) {
-        return;
-      }
-      await persist({ ...data, remindersEnabled: enabled });
+      await commit((current) => ({ ...current, remindersEnabled: enabled }));
     },
-    [data, persist]
+    [commit]
   );
 
   const resyncNotifications = useCallback(async () => {
-    if (!data) {
-      return;
-    }
-    await persist(data);
-  }, [data, persist]);
+    // Re-save as well: this is also the retry after a failed save.
+    await commit((current) => current);
+  }, [commit]);
 
   const applyShiftTemplate = useCallback(
     async (templateId: ShiftTemplateId, startDateKey: string, weekOffDays: Weekday[]) => {
-      if (!data) {
-        return;
-      }
       const shift = buildShiftFromTemplate({ startDateKey, templateId, weekOffDays });
       const endDateKey = getTemplateRangeEndDateKey(startDateKey);
-      const kept = removeShiftsTouchingDateRange(data.shifts, startDateKey, endDateKey);
-      await persist({ ...data, shifts: [...kept, shift] });
+      await commit((current) => ({
+        ...current,
+        shifts: [...carveDateRangeFromShifts(current.shifts, startDateKey, endDateKey), shift],
+      }));
     },
-    [data, persist]
+    [commit]
   );
 
   const applyAllShiftTemplates = useCallback(
     async (startDateKey: string, weekOffDays: Weekday[]) => {
-      if (!data) {
-        return;
-      }
       const endDateKey = getTemplateRangeEndDateKey(startDateKey);
-      const kept = removeShiftsTouchingDateRange(data.shifts, startDateKey, endDateKey);
       const shifts = buildRotatingAllTemplateShifts(startDateKey, weekOffDays);
-      await persist({ ...data, shifts: [...kept, ...shifts] });
+      await commit((current) => ({
+        ...current,
+        shifts: [...carveDateRangeFromShifts(current.shifts, startDateKey, endDateKey), ...shifts],
+      }));
     },
-    [data, persist]
+    [commit]
   );
 
   const importRosterBackup = useCallback(
     async (raw: string): Promise<RosterBackupImportResult> => {
-      if (!data) {
+      const current = dataRef.current;
+      if (!current) {
         return { ok: false, message: 'Roster is still loading. Try again in a moment.' };
       }
 
-      const result = importRosterBackupText(data, raw);
+      const result = importRosterBackupText(current, raw);
       if (!result.ok) {
         return result;
       }
 
-      await persist(result.next);
-      return { ok: true, message: result.message, next: result.next, restoredCount: result.restoredCount };
+      await commit(() => result.next);
+      return result;
     },
-    [data, persist]
+    [commit]
   );
 
   return {

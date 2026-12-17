@@ -7,6 +7,8 @@ import { ActivityIndicator, Alert, Linking, Platform, StyleSheet, View } from 'r
 import { RosterBackupModal } from '@/components/roster/roster-backup-modal';
 import { VoiceSheet } from '@/components/settings/voice-sheet';
 import { ListGroup, ListRow, SwitchRow } from '@/components/ui/list-row';
+import { useBreakStatusEnabled } from '@/hooks/use-break-status-notification';
+import { setBreakStatusEnabled } from '@/lib/break-status-notification';
 import { Screen } from '@/components/ui/screen';
 import { Text } from '@/components/ui/text';
 import { REMINDER_STAGES } from '@/constants/afk';
@@ -44,6 +46,7 @@ export default function SettingsScreen() {
   const [permissionHint, setPermissionHint] = useState<string | null>(null);
   const [restoreModalVisible, setRestoreModalVisible] = useState(false);
   const [voiceSheetVisible, setVoiceSheetVisible] = useState(false);
+  const breakStatusEnabled = useBreakStatusEnabled();
   const [releaseCheck, setReleaseCheck] = useState<
     | { status: 'checking' }
     | { status: 'up-to-date' }
@@ -252,6 +255,13 @@ export default function SettingsScreen() {
           onPress={() => setVoiceSheetVisible(true)}
         />
         <ListRow icon="play-circle-outline" title="Test voice" onPress={() => void testVoicePrompt()} />
+        <SwitchRow
+          icon="lock-closed-outline"
+          title="Lock screen"
+          subtitle="Show time left, with Pause, during a break"
+          value={breakStatusEnabled}
+          onValueChange={(value) => void setBreakStatusEnabled(value)}
+        />
       </ListGroup>
 
       <ListGroup title="Shifts">

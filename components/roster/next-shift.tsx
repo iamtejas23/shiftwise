@@ -1,5 +1,6 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import { ShiftIcon } from '@/components/ui/shift-icon';
 import { Text } from '@/components/ui/text';
 import { TimeBand } from '@/components/ui/time-band';
 import { space } from '@/constants/tokens';
@@ -90,12 +91,15 @@ export function NextShift({ shifts, now, onSelectDate }: NextShiftProps) {
           </Text>
         ) : null}
       </View>
-      <Text tone="muted">
-        {shift.name}
-        {shift.name.toLowerCase().includes(shiftKindLabel(shift).toLowerCase())
-          ? ''
-          : ` · ${shiftKindLabel(shift)}`}
-      </Text>
+      <View style={styles.nameRow}>
+        <ShiftIcon shift={shift} size={20} />
+        <Text tone="muted" style={styles.name}>
+          {shift.name}
+          {shift.name.toLowerCase().includes(shiftKindLabel(shift).toLowerCase())
+            ? ''
+            : ` · ${shiftKindLabel(shift)}`}
+        </Text>
+      </View>
       <TimeBand segments={segments} height={12} nowMinute={nowMinute} style={styles.band} />
     </Pressable>
   );
@@ -113,6 +117,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: space.sm,
+  },
+  nameRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space.sm,
+  },
+  name: {
+    flexShrink: 1,
   },
   nextDay: {
     marginBottom: 2,

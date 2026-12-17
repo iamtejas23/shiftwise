@@ -2,6 +2,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { FestivalIcon } from '@/components/holidays/festival-icon';
 import { ThemedSwitch } from '@/components/ui/list-row';
+import { ShiftIcon } from '@/components/ui/shift-icon';
 import { Text } from '@/components/ui/text';
 import { TimeBand } from '@/components/ui/time-band';
 import { radius, space } from '@/constants/tokens';
@@ -14,7 +15,6 @@ import {
   resolveShiftColor,
   shiftDurationLabel,
   shortWeekday,
-  userChosenEmoji,
   type DaySegment,
 } from '@/lib/shift-display';
 import type { Holiday } from '@/types/holiday';
@@ -116,7 +116,6 @@ function ShiftRow({
 }) {
   const theme = useTheme();
   const { shift } = segment;
-  const emoji = userChosenEmoji(shift);
   const crossNote = segment.fromPreviousDay
     ? `from ${shortWeekday(addDaysToDateKey(dateKey, -1))}`
     : segment.intoNextDay
@@ -136,12 +135,7 @@ function ShiftRow({
         accessibilityRole="button"
         onPress={onEdit}
         style={({ pressed }) => [styles.rowMain, pressed && { backgroundColor: theme.color.pressed }]}>
-        <View
-          style={[
-            styles.dot,
-            shift.enabled ? { backgroundColor: color } : { borderColor: color, borderWidth: 2 },
-          ]}
-        />
+        <ShiftIcon shift={shift} />
         <View style={styles.rowCopy}>
           <View style={styles.rowTitle}>
             <Text weight="semibold" tabular>
@@ -155,7 +149,6 @@ function ShiftRow({
           </View>
           <Text variant="secondary" tone="muted" numberOfLines={2}>
             {shift.enabled ? '' : 'Off · '}
-            {emoji ? `${emoji} ` : ''}
             {shift.name} · {detail}
           </Text>
           {shift.notes ? (
@@ -204,11 +197,6 @@ const styles = StyleSheet.create({
     minHeight: 56,
     paddingHorizontal: space.sm,
     paddingVertical: space.sm,
-  },
-  dot: {
-    borderRadius: radius.band,
-    height: 12,
-    width: 12,
   },
   rowCopy: {
     flex: 1,
