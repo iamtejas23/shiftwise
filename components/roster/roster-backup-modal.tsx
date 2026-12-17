@@ -1,19 +1,15 @@
-import { AppIcon as Ionicons } from '@/components/ui/app-icon';
 import { useState } from 'react';
-import {
-  Modal,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { StyleSheet, TextInput, View } from 'react-native';
 
-import { AppColors } from '@/constants/app-ui';
+import { Button } from '@/components/ui/button';
+import { Sheet } from '@/components/ui/sheet';
+import { Text } from '@/components/ui/text';
+import { fontFamilies, radius, space, typeScale } from '@/constants/tokens';
+import { useTheme } from '@/hooks/use-theme';
 import { readClipboardText } from '@/lib/roster-backup-share';
-import { Fonts } from '@/constants/theme';
 
 type RosterBackupModalProps = {
+  /** One line on what this restore replaces. */
   hint?: string;
   onClose: () => void;
   onImport: (text: string) => boolean | string | Promise<boolean | string>;
@@ -21,185 +17,121 @@ type RosterBackupModalProps = {
   visible: boolean;
 };
 
-export function RosterBackupModal({
-  hint,
-  onClose,
-  onImport,
-  title,
-  visible,
-}: RosterBackupModalProps) {
+/** Paste a backup and restore it. Kept under its old name; it is now a sheet. */
+export function RosterBackupModal({ hint, onClose, onImport, title, visible }: RosterBackupModalProps) {
+  const theme = useTheme();
   const [draft, setDraft] = useState('');
-  const [pasteHint, setPasteHint] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [restoring, setRestoring] = useState(false);
 
-  function handleClose() {
+  function close() {
     setDraft('');
-    setPasteHint(null);
+    setMessage(null);
     onClose();
   }
 
-  async function pasteFromClipboard() {
+  async function paste() {
     try {
       const text = await readClipboardText();
       if (!text.trim()) {
-        setPasteHint('Clipboard is empty. Copy a roster backup first.');
+        setMessage({ text: 'The clipboard is empty. Copy a backup first.', error: true });
         return;
       }
-
       setDraft(text);
-      setPasteHint('Pasted from clipboard.');
+      setMessage(null);
     } catch {
-      setPasteHint('Could not read the clipboard. Paste the backup into the text box.');
+      setMessage({ text: 'Could not read the clipboard. Paste into the box instead.', error: true });
     }
   }
 
-  async function importBackup() {
-    const result = await onImport(draft);
-    if (result === true) {
-      setDraft('');
-      setPasteHint(null);
-    } else if (typeof result === 'string') {
-      setPasteHint(result);
+  async function restore() {
+    if (!draft.trim()) {
+      setMessage({ text: 'Paste a backup first.', error: true });
+      return;
+    }
+    setRestoring(true);
+    try {
+      const result = await onImport(draft);
+      if (result === true) {
+        setDraft('');
+        setMessage(null);
+      } else if (typeof result === 'string') {
+        setMessage({ text: result, error: true });
+      }
+    } finally {
+      setRestoring(false);
     }
   }
 
   return (
-    <Modal animationType="slide" transparent visible={visible} onRequestClose={handleClose}>
-      <View style={styles.overlay}>
-        <View style={styles.sheet}>
-          <View style={styles.header}>
-            <Text style={styles.title}>{title}</Text>
-            <Pressable accessibilityRole="button" onPress={handleClose} hitSlop={12}>
-              <Ionicons name="close" size={24} color="#112A24" />
-            </Pressable>
-          </View>
-
-          <Text style={styles.subtitle}>
-            Paste a backup you saved in Notes, email, or Drive. Backups survive app reinstall when
-            kept outside the app.
+    <Sheet
+      visible={visible}
+      title={title}
+      onClose={close}
+      dismissOnBackdrop={!draft}
+      footer={
+        <>
+          <Button label="Paste" variant="secondary" icon="clipboard-outline" onPress={() => void paste()} />
+          <View style={styles.spacer} />
+          <Button label="Restore" loading={restoring} onPress={() => void restore()} />
+        </>
+      }>
+      {hint ? <Text tone="muted">{hint}</Text> : null}
+      <View style={styles.field}>
+        <Text nativeID="backup-input-label" variant="secondary" weight="semibold" tone="muted">
+          Backup text
+        </Text>
+        <TextInput
+          accessibilityLabel="Backup text"
+          accessibilityLabelledBy="backup-input-label"
+          autoCapitalize="none"
+          autoCorrect={false}
+          multiline
+          onChangeText={(text) => {
+            setDraft(text);
+            setMessage(null);
+          }}
+          placeholder="Paste your backup here"
+          placeholderTextColor={theme.color.inkMuted}
+          selectionColor={theme.color.ink}
+          style={[
+            styles.input,
+            {
+              backgroundColor: theme.color.track,
+              color: theme.color.ink,
+              borderColor: message?.error ? theme.color.danger : 'transparent',
+            },
+          ]}
+          textAlignVertical="top"
+          value={draft}
+        />
+        {message ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            accessibilityRole={message.error ? 'alert' : undefined}
+            variant="secondary"
+            tone={message.error ? 'danger' : 'muted'}>
+            {message.text}
           </Text>
-          {hint ? <Text style={styles.hint}>{hint}</Text> : null}
-
-          <TextInput
-            multiline
-            placeholder="Paste the full roster backup text here..."
-            placeholderTextColor="#9AA8A1"
-            style={styles.input}
-            textAlignVertical="top"
-            value={draft}
-            onChangeText={setDraft}
-          />
-
-          {pasteHint ? <Text style={styles.pasteHint}>{pasteHint}</Text> : null}
-
-          <View style={styles.actions}>
-            <Pressable accessibilityRole="button" onPress={() => void pasteFromClipboard()} style={styles.secondary}>
-              <Ionicons name="clipboard-outline" size={18} color="#112A24" />
-              <Text style={styles.secondaryText}>Paste</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={!draft.trim()}
-              onPress={() => {
-                void importBackup();
-              }}
-              style={[styles.primary, !draft.trim() && styles.primaryDisabled]}>
-              <Ionicons name="download-outline" size={18} color="#F6EFE5" />
-              <Text style={styles.primaryText}>Restore</Text>
-            </Pressable>
-          </View>
-        </View>
+        ) : null}
       </View>
-    </Modal>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  overlay: {
-    backgroundColor: 'rgba(17, 42, 36, 0.55)',
+  spacer: {
     flex: 1,
-    justifyContent: 'flex-end',
   },
-  sheet: {
-    backgroundColor: AppColors.card,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    gap: 12,
-    maxHeight: '88%',
-    padding: 18,
-    paddingBottom: 28,
-  },
-  header: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  title: {
-    color: '#112A24',
-    fontFamily: Fonts.rounded,
-    fontSize: 22,
-  },
-  subtitle: {
-    color: '#6A756F',
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  hint: {
-    color: '#112A24',
-    fontFamily: Fonts.mono,
-    fontSize: 12,
+  field: {
+    gap: space.sm,
   },
   input: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#D6E7DF',
-    borderRadius: 14,
-    borderWidth: 1,
-    color: '#112A24',
-    fontFamily: Fonts.mono,
-    fontSize: 12,
-    lineHeight: 18,
-    maxHeight: 280,
+    ...typeScale.secondary,
+    borderRadius: radius.control,
+    borderWidth: 1.5,
+    fontFamily: fontFamilies.regular,
     minHeight: 160,
-    padding: 12,
-  },
-  pasteHint: {
-    color: '#3B8F78',
-    fontSize: 13,
-  },
-  actions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  secondary: {
-    alignItems: 'center',
-    backgroundColor: '#E4EDE8',
-    borderRadius: 14,
-    flex: 1,
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'center',
-    paddingVertical: 14,
-  },
-  secondaryText: {
-    color: '#112A24',
-    fontFamily: Fonts.rounded,
-    fontSize: 15,
-  },
-  primary: {
-    alignItems: 'center',
-    backgroundColor: '#112A24',
-    borderRadius: 14,
-    flex: 1,
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'center',
-    paddingVertical: 14,
-  },
-  primaryDisabled: {
-    opacity: 0.45,
-  },
-  primaryText: {
-    color: '#F6EFE5',
-    fontFamily: Fonts.rounded,
-    fontSize: 15,
+    padding: space.md,
   },
 });

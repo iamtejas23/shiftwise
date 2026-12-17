@@ -1,38 +1,49 @@
-import { AppIcon as Ionicons } from '@/components/ui/app-icon';
 import Constants from 'expo-constants';
+import { Image } from 'expo-image';
 import { useFocusEffect } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator, Alert, Linking, Platform, StyleSheet, View } from 'react-native';
 
-import { SettingSwitch } from '@/components/afk/setting-switch';
-import { ScreenBackground } from '@/components/ui/screen-background';
-import { AppColors } from '@/constants/app-ui';
-import { useRoster } from '@/hooks/use-roster';
-import { useTabBarMetrics } from '@/hooks/use-tab-bar-metrics';
-import { REMINDER_STAGES } from '@/constants/afk';
-import { loadAfkPreferences, saveAfkPreferences } from '@/lib/afk-storage';
-import { requestAfkNotificationPermissionsAsync } from '@/lib/afk-notifications';
-import { speakReminder } from '@/lib/afk-speech';
 import { RosterBackupModal } from '@/components/roster/roster-backup-modal';
+import { VoiceSheet } from '@/components/settings/voice-sheet';
+import { ListGroup, ListRow, SwitchRow } from '@/components/ui/list-row';
+import { Screen } from '@/components/ui/screen';
+import { Text } from '@/components/ui/text';
+import { REMINDER_STAGES } from '@/constants/afk';
+import { space } from '@/constants/tokens';
+import { useRoster } from '@/hooks/use-roster';
+import { askForNotificationPermission } from '@/hooks/use-notification-permission';
+import { useTheme } from '@/hooks/use-theme';
+import { speakReminder } from '@/lib/afk-speech';
+import { loadAfkPreferences, saveAfkPreferences } from '@/lib/afk-storage';
+import { compareAppVersions, getLatestAppRelease, type LatestAppRelease } from '@/lib/app-updates';
 import {
   buildFullBackupText,
   copyTextToClipboard,
   shareRosterBackupText,
 } from '@/lib/roster-backup-share';
-import { Fonts } from '@/constants/theme';
-import { compareAppVersions, getLatestAppRelease, type LatestAppRelease } from '@/lib/app-updates';
+
+const CLOUDGRAINS_LOGO = {
+  light: require('@/assets/brand/cloudgrains-logo-light.png'),
+  dark: require('@/assets/brand/cloudgrains-logo-dark.png'),
+};
+
+function openLink(url: string) {
+  void Linking.openURL(url).catch(() =>
+    Alert.alert('Could not open link', url)
+  );
+}
 
 const appVersion = Constants.expoConfig?.version ?? '1.0.0';
 
 export default function SettingsScreen() {
   const roster = useRoster();
-  const { scrollBottomPadding } = useTabBarMetrics();
+  const theme = useTheme();
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [vibrationEnabled, setVibrationEnabled] = useState(true);
   const [permissionHint, setPermissionHint] = useState<string | null>(null);
   const [restoreModalVisible, setRestoreModalVisible] = useState(false);
+  const [voiceSheetVisible, setVoiceSheetVisible] = useState(false);
   const [releaseCheck, setReleaseCheck] = useState<
     | { status: 'checking' }
     | { status: 'up-to-date' }
@@ -106,10 +117,7 @@ export default function SettingsScreen() {
 
     try {
       await copyTextToClipboard(buildFullBackupText(roster.data));
-      Alert.alert(
-        'Full roster copied',
-        'Save this text somewhere safe (Notes, email, Google Drive). After reinstall, use Restore roster below and paste it back.'
-      );
+      Alert.alert('Roster copied', 'Paste it into Notes, email or Drive. After a reinstall, use Restore from backup.');
     } catch {
       Alert.alert('Could not copy backup', 'Try sharing the backup or copy it again.');
     }
@@ -131,7 +139,6 @@ export default function SettingsScreen() {
   async function restoreFromBackup(text: string): Promise<boolean | string> {
     const result = await roster.importRosterBackup(text);
     if (!result.ok) {
-      Alert.alert('Restore failed', result.message);
       return result.message;
     }
 
@@ -142,21 +149,21 @@ export default function SettingsScreen() {
 
   async function requestNotifications() {
     try {
-      const state = await requestAfkNotificationPermissionsAsync();
+      const state = await askForNotificationPermission();
       if (state === 'granted') {
-        setPermissionHint('Notifications are enabled for AFK and roster reminders.');
+        setPermissionHint('Notifications are on for breaks and shifts.');
         void roster.resyncNotifications();
       } else if (state === 'unsupported') {
         setPermissionHint(
           Platform.OS === 'web'
             ? 'Notifications are not available on web. Use the mobile app for reminders.'
-            : 'Use a development build or release APK for notification access on this device.'
+            : 'Expo Go can’t send notifications. The installed app can.'
         );
       } else {
-        setPermissionHint('Permission denied. Open system settings to enable notifications.');
+        setPermissionHint('Notifications are not allowed yet.');
       }
     } catch {
-      setPermissionHint('Could not check notification access. Try again or open device settings.');
+      setPermissionHint('Couldn’t check notification access. Try device settings.');
     }
   }
 
@@ -164,7 +171,7 @@ export default function SettingsScreen() {
     try {
       await Linking.openSettings();
     } catch {
-      setPermissionHint('Could not open device settings. Open notification settings manually.');
+      setPermissionHint('Couldn’t open device settings. Open them from your phone’s Settings app.');
     }
   }
 
@@ -197,262 +204,163 @@ export default function SettingsScreen() {
     );
   }
 
+  const updateRow =
+    releaseCheck.status === 'checking' ? (
+      <ListRow
+        icon="cloud-download-outline"
+        title="Checking for updates…"
+        trailing={<ActivityIndicator color={theme.color.ink} />}
+      />
+    ) : releaseCheck.status === 'available' ? (
+      <ListRow
+        icon="cloud-download-outline"
+        title={`Update to ${releaseCheck.release.version}`}
+        subtitle="Download and install the new APK"
+        chevron
+        onPress={() => openAppUpdate(releaseCheck.release)}
+      />
+    ) : releaseCheck.status === 'up-to-date' ? (
+      <ListRow icon="checkmark-circle-outline" title="Up to date" value={`Version ${appVersion}`} />
+    ) : releaseCheck.status === 'unsupported' ? (
+      <ListRow icon="cloud-download-outline" title="Updates come from your app store" />
+    ) : (
+      <ListRow icon="cloud-offline-outline" title="Couldn’t check for updates" subtitle="Check your connection" />
+    );
+
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar style="light" />
-      <ScreenBackground>
-        <ScrollView
-          contentContainerStyle={[styles.scroll, { paddingBottom: scrollBottomPadding }]}
-          showsVerticalScrollIndicator={false}>
-          <View style={styles.header}>
-            <View style={styles.headerRow}>
-              <Ionicons name="options" size={22} color={AppColors.mint} />
-              <Text style={styles.eyebrow}>Settings</Text>
-            </View>
-            <Text style={styles.title}>Tune reminders{'\n'}and preferences.</Text>
-          </View>
+    <Screen title="Settings">
+      <ListGroup title="Break">
+        <SwitchRow
+          icon="volume-high-outline"
+          title="Voice prompts"
+          subtitle="Speak each reminder"
+          value={voiceEnabled}
+          onValueChange={(value) => void updatePreference('voiceEnabled', value)}
+        />
+        <SwitchRow
+          icon="phone-portrait-outline"
+          title="Vibration"
+          subtitle="Vibrate with each reminder"
+          value={vibrationEnabled}
+          onValueChange={(value) => void updatePreference('vibrationEnabled', value)}
+        />
+        <ListRow
+          icon="mic-outline"
+          title="Voice"
+          subtitle="Choose how reminders sound"
+          chevron
+          onPress={() => setVoiceSheetVisible(true)}
+        />
+        <ListRow icon="play-circle-outline" title="Test voice" onPress={() => void testVoicePrompt()} />
+      </ListGroup>
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>AFK timer</Text>
-            <SettingSwitch
-              description="Spoken reminder audio for break stages."
-              label="Voice prompts"
-              value={voiceEnabled}
-              onValueChange={(value) => void updatePreference('voiceEnabled', value)}
-            />
-            <View style={styles.divider} />
-            <SettingSwitch
-              description="Vibration on AFK stage triggers and notifications."
-              label="Vibration"
-              value={vibrationEnabled}
-              onValueChange={(value) => void updatePreference('vibrationEnabled', value)}
-            />
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => void testVoicePrompt()}
-              style={styles.secondaryAction}>
-              <Ionicons name="volume-high-outline" size={18} color="#102A27" />
-              <Text style={styles.secondaryActionText}>Test voice prompt</Text>
-            </Pressable>
-          </View>
+      <ListGroup title="Shifts">
+        <SwitchRow
+          icon="alarm-outline"
+          title="Shift reminders"
+          subtitle="Before shifts start and end"
+          value={roster.data?.remindersEnabled ?? true}
+          onValueChange={(value) => void roster.setRemindersEnabled(value)}
+        />
+        <ListRow
+          icon="refresh-outline"
+          title="Resync reminders"
+          subtitle={roster.syncMessage ?? undefined}
+          onPress={() => void roster.resyncNotifications()}
+        />
+      </ListGroup>
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Shift roster</Text>
-            <SettingSwitch
-              description="Weekly local alerts before each enabled shift."
-              label="Shift reminders"
-              value={roster.data?.remindersEnabled ?? true}
-              onValueChange={(value) => void roster.setRemindersEnabled(value)}
-            />
-            <Pressable accessibilityRole="button" onPress={() => void roster.resyncNotifications()} style={styles.secondaryAction}>
-              <Ionicons name="refresh-circle-outline" size={18} color="#102A27" />
-              <Text style={styles.secondaryActionText}>Resync roster notifications</Text>
-            </Pressable>
-            <Text style={styles.sectionHint}>
-              Backups live outside the app so they survive uninstall. Copy or share after big changes;
-              restore on a new install or device.
+      <ListGroup title="Backup">
+        <ListRow icon="copy-outline" title="Copy full backup" onPress={() => void copyFullRosterBackup()} />
+        <ListRow icon="share-social-outline" title="Share full backup" onPress={() => void shareFullRosterBackup()} />
+        <ListRow
+          icon="download-outline"
+          title="Restore from backup"
+          subtitle="Paste a full or month backup"
+          chevron
+          onPress={() => setRestoreModalVisible(true)}
+        />
+      </ListGroup>
+
+      <ListGroup title="Notifications">
+        <ListRow icon="notifications-outline" title="Allow notifications" onPress={() => void requestNotifications()} />
+        <ListRow icon="open-outline" title="Open device settings" onPress={() => void openDeviceSettings()} />
+        {permissionHint ? (
+          <View style={{ paddingHorizontal: space.lg }}>
+            <Text variant="secondary" tone="muted" accessibilityLiveRegion="polite">
+              {permissionHint}
             </Text>
-            <Pressable accessibilityRole="button" onPress={() => void copyFullRosterBackup()} style={styles.secondaryAction}>
-              <Ionicons name="copy-outline" size={18} color="#102A27" />
-              <Text style={styles.secondaryActionText}>Copy full roster backup</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => void shareFullRosterBackup()} style={styles.secondaryAction}>
-              <Ionicons name="share-outline" size={18} color="#102A27" />
-              <Text style={styles.secondaryActionText}>Share full roster backup</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => setRestoreModalVisible(true)} style={styles.primaryAction}>
-              <Ionicons name="download-outline" size={18} color="#F5F2E9" />
-              <Text style={styles.primaryActionText}>Restore roster from backup</Text>
-            </Pressable>
           </View>
+        ) : null}
+      </ListGroup>
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>System</Text>
-            <Pressable accessibilityRole="button" onPress={() => void requestNotifications()} style={styles.secondaryAction}>
-              <Ionicons name="notifications-outline" size={18} color="#102A27" />
-              <Text style={styles.secondaryActionText}>Request notification permission</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={() => void openDeviceSettings()} style={styles.secondaryAction}>
-              <Ionicons name="settings-outline" size={18} color="#102A27" />
-              <Text style={styles.secondaryActionText}>Open device settings</Text>
-            </Pressable>
-            {permissionHint ? <Text style={styles.hint}>{permissionHint}</Text> : null}
-          </View>
+      <ListGroup title="Updates">
+        {updateRow}
+        {releaseCheck.status !== 'checking' && releaseCheck.status !== 'unsupported' ? (
+          <ListRow icon="refresh-outline" title="Check again" onPress={() => void checkForAppUpdate()} />
+        ) : null}
+      </ListGroup>
 
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>App updates</Text>
-            {releaseCheck.status === 'checking' ? (
-              <View style={styles.updateStatusRow}>
-                <ActivityIndicator color="#3D927B" />
-                <Text style={styles.hint}>Checking for the latest release…</Text>
-              </View>
-            ) : releaseCheck.status === 'available' ? (
-              <>
-                <Text style={styles.hint}>Version {releaseCheck.release.version} is ready to install.</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => openAppUpdate(releaseCheck.release)}
-                  style={styles.primaryAction}>
-                  <Ionicons name="download-outline" size={18} color="#F5F2E9" />
-                  <Text style={styles.primaryActionText}>Update Available · v{releaseCheck.release.version}</Text>
-                </Pressable>
-              </>
-            ) : releaseCheck.status === 'up-to-date' ? (
-              <Text style={styles.hint}>Currently up to date · Version {appVersion} is the latest release.</Text>
-            ) : releaseCheck.status === 'unsupported' ? (
-              <Text style={styles.hint}>GitHub publishes Android APK updates. Updates for this platform follow its installed distribution.</Text>
-            ) : (
-              <Text style={styles.hint}>Couldn’t check for updates. Check your connection and try again.</Text>
-            )}
-            {releaseCheck.status !== 'checking' && releaseCheck.status !== 'unsupported' ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => void checkForAppUpdate()}
-                style={styles.secondaryAction}>
-                <Ionicons name="refresh-circle-outline" size={18} color="#102A27" />
-                <Text style={styles.secondaryActionText}>Check for updates</Text>
-              </Pressable>
-            ) : null}
-          </View>
+      <ListGroup title="About">
+        <ListRow title="Shiftwise" value={`Version ${appVersion}`} />
+        <View style={styles.builtBy}>
+          <Text variant="secondary" tone="muted">
+            Built by
+          </Text>
+          <Image
+            accessibilityLabel="CloudGrains"
+            accessibilityRole="image"
+            contentFit="contain"
+            source={theme.scheme === 'dark' ? CLOUDGRAINS_LOGO.dark : CLOUDGRAINS_LOGO.light}
+            style={styles.logo}
+          />
+          <Text variant="secondary" tone="muted">
+            Cloud infrastructure, DevOps and app development · Kolhapur, India
+          </Text>
+        </View>
+        <ListRow
+          icon="globe-outline"
+          title="Website"
+          value="cloudgrains.com"
+          onPress={() => openLink('https://cloudgrains.com/')}
+        />
+        <ListRow
+          icon="mail-outline"
+          title="Email"
+          value="hello@cloudgrains.com"
+          onPress={() => openLink('mailto:hello@cloudgrains.com')}
+        />
+        <ListRow
+          icon="code-slash-outline"
+          title="GitHub"
+          value="cloudgrains"
+          onPress={() => openLink('https://github.com/cloudgrains')}
+        />
+        <ListRow title="Developer" value="Tejas Mane" />
+      </ListGroup>
 
-          <View style={styles.aboutCard}>
-            <Ionicons name="leaf-outline" size={20} color={AppColors.mint} />
-            <View style={styles.aboutCopy}>
-              <Text style={styles.aboutTitle}>Shiftwise</Text>
-              <Text style={styles.aboutMeta}>Version {appVersion}</Text>
-              <Text style={styles.aboutMeta}>Built by Tejas Mane</Text>
-            </View>
-          </View>
-        </ScrollView>
-      </ScreenBackground>
+      <VoiceSheet visible={voiceSheetVisible} onClose={() => setVoiceSheetVisible(false)} />
 
       <RosterBackupModal
-        hint="Full backup replaces the entire roster. Month backups merge only that calendar month."
-        title="Restore roster backup"
         visible={restoreModalVisible}
+        title="Restore backup"
+        hint="A full backup replaces the whole roster. A month backup replaces that month."
         onClose={() => setRestoreModalVisible(false)}
         onImport={restoreFromBackup}
       />
-    </SafeAreaView>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: AppColors.canvas,
+  builtBy: {
+    gap: space.sm,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
   },
-  scroll: {
-    gap: 16,
-    paddingHorizontal: 18,
-    paddingTop: 8,
-  },
-  header: {
-    gap: 8,
-    marginTop: 8,
-  },
-  headerRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 6,
-  },
-  eyebrow: {
-    color: AppColors.mint,
-    fontFamily: Fonts.mono,
-    fontSize: 13,
-    letterSpacing: 1.8,
-    textTransform: 'uppercase',
-  },
-  title: {
-    color: AppColors.cream,
-    fontFamily: Fonts.rounded,
-    fontSize: 32,
-    lineHeight: 38,
-  },
-  card: {
-    backgroundColor: AppColors.card,
-    borderRadius: 22,
-    gap: 8,
-    padding: 18,
-  },
-  cardTitle: {
-    color: '#102A27',
-    fontFamily: Fonts.rounded,
-    fontSize: 20,
-    marginBottom: 4,
-  },
-  divider: {
-    backgroundColor: '#E4EDE8',
-    height: 1,
-    marginVertical: 4,
-  },
-  secondaryAction: {
-    alignItems: 'center',
-    backgroundColor: '#E4EDE8',
-    borderRadius: 14,
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  secondaryActionText: {
-    color: '#102A27',
-    fontFamily: Fonts.rounded,
-    fontSize: 15,
-  },
-  hint: {
-    color: '#6A756F',
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: 8,
-  },
-  updateStatusRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 10,
-  },
-  sectionHint: {
-    color: '#6A756F',
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: 4,
-  },
-  primaryAction: {
-    alignItems: 'center',
-    backgroundColor: '#102A27',
-    borderRadius: 14,
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  primaryActionText: {
-    color: '#F5F2E9',
-    fontFamily: Fonts.rounded,
-    fontSize: 15,
-  },
-  aboutCard: {
-    alignItems: 'center',
-    backgroundColor: 'rgba(246, 239, 229, 0.18)',
-    borderColor: AppColors.cardBorder,
-    borderRadius: 18,
-    borderWidth: 1,
-    flexDirection: 'row',
-    gap: 12,
-    padding: 16,
-  },
-  aboutCopy: {
-    gap: 2,
-  },
-  aboutTitle: {
-    color: AppColors.cream,
-    fontFamily: Fonts.rounded,
-    fontSize: 18,
-  },
-  aboutMeta: {
-    color: AppColors.muted,
-    fontSize: 13,
+  logo: {
+    // Source artwork is 600x124.
+    aspectRatio: 600 / 124,
+    width: 180,
   },
 });
