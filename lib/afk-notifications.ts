@@ -193,6 +193,21 @@ export async function getAfkNotificationPermissionStateAsync(): Promise<Notifica
   return permissions.granted ? 'granted' : 'denied';
 }
 
+/** Whether Android/iOS will still show the system permission prompt (false after a permanent denial). */
+export async function canAskNotificationPermissionAgainAsync(): Promise<boolean> {
+  if (Platform.OS === 'web' || !supportsNativeExpoNotifications()) {
+    return false;
+  }
+
+  const Notifications = getExpoNotificationsModule();
+  if (!Notifications) {
+    return false;
+  }
+
+  const permissions = await Notifications.getPermissionsAsync();
+  return permissions.granted || permissions.canAskAgain !== false;
+}
+
 export async function scheduleReminderNotifications({
   durationMinutes,
   elapsedMs,

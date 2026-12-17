@@ -1,36 +1,52 @@
-import { AppIcon as Ionicons } from '@/components/ui/app-icon';
 import { Tabs } from 'expo-router';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, View, type ColorValue } from 'react-native';
 
 import { HapticTab } from '@/components/haptic-tab';
-import { AppColors } from '@/constants/app-ui';
-import { Fonts } from '@/constants/theme';
+import { Icon, type IconName } from '@/components/ui/icon';
+import { fontFamilies, radius, typeScale } from '@/constants/tokens';
 import { useTabBarMetrics } from '@/hooks/use-tab-bar-metrics';
+import { useTheme } from '@/hooks/use-theme';
+
+function TabIcon({ name, color, focused }: { name: IconName; color: ColorValue; focused: boolean }) {
+  const theme = useTheme();
+  return (
+    <View style={[styles.indicator, focused && { backgroundColor: theme.color.track }]}>
+      <Icon name={name} color={color} />
+    </View>
+  );
+}
 
 export default function TabLayout() {
-  const { resolvedTabBarStyle } = useTabBarMetrics();
+  const theme = useTheme();
+  const { tabBarStyle } = useTabBarMetrics();
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: AppColors.accent,
-        tabBarInactiveTintColor: AppColors.muted,
+        tabBarActiveTintColor: theme.color.ink,
+        tabBarInactiveTintColor: theme.color.inkMuted,
         tabBarButton: HapticTab,
-        tabBarStyle: resolvedTabBarStyle,
+        tabBarStyle: [
+          tabBarStyle,
+          {
+            backgroundColor: theme.color.bg,
+            borderTopColor: theme.color.line,
+            borderTopWidth: StyleSheet.hairlineWidth,
+            elevation: 0,
+          },
+        ],
         tabBarLabelStyle: styles.tabLabel,
-        tabBarItemStyle: styles.tabItem,
+        tabBarAllowFontScaling: false,
+        sceneStyle: { backgroundColor: theme.color.bg },
       }}>
       <Tabs.Screen
         name="roster"
         options={{
           title: 'Roster',
+          tabBarAccessibilityLabel: 'Roster',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? 'calendar' : 'calendar-outline'}
-              size={24}
-              color={color}
-            />
+            <TabIcon name="calendar-clear-outline" color={color} focused={focused} />
           ),
         }}
       />
@@ -38,8 +54,9 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Break',
+          tabBarAccessibilityLabel: 'Break',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'hourglass' : 'hourglass-outline'} size={24} color={color} />
+            <TabIcon name="hourglass-outline" color={color} focused={focused} />
           ),
         }}
       />
@@ -47,8 +64,9 @@ export default function TabLayout() {
         name="holidays"
         options={{
           title: 'Holidays',
+          tabBarAccessibilityLabel: 'Holidays',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'sunny' : 'sunny-outline'} size={24} color={color} />
+            <TabIcon name="sunny-outline" color={color} focused={focused} />
           ),
         }}
       />
@@ -56,8 +74,9 @@ export default function TabLayout() {
         name="settings"
         options={{
           title: 'Settings',
+          tabBarAccessibilityLabel: 'Settings',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'options' : 'options-outline'} size={24} color={color} />
+            <TabIcon name="settings-outline" color={color} focused={focused} />
           ),
         }}
       />
@@ -67,11 +86,15 @@ export default function TabLayout() {
 
 const styles = StyleSheet.create({
   tabLabel: {
-    fontFamily: Fonts.rounded,
-    fontSize: 12,
-    marginTop: 2,
+    ...typeScale.label,
+    fontFamily: fontFamilies.medium,
+    marginTop: 4,
   },
-  tabItem: {
-    paddingVertical: 2,
+  indicator: {
+    alignItems: 'center',
+    borderRadius: radius.control,
+    height: 32,
+    justifyContent: 'center',
+    width: 56,
   },
 });

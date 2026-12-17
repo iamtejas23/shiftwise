@@ -110,15 +110,18 @@ export function useRoster() {
   );
 
   const addShift = useCallback(
-    async (date: string) => {
+    async (date: string): Promise<string | null> => {
       if (!data) {
-        return;
+        return null;
       }
+      const shift = createEmptyShift(data.shifts.length, date);
       const next: RosterData = {
         ...data,
-        shifts: [...data.shifts, createEmptyShift(data.shifts.length, date)],
+        shifts: [...data.shifts, shift],
       };
-      await persist(next);
+      // Return at once so the editor opens without waiting for the notification resync.
+      void persist(next);
+      return shift.id;
     },
     [data, persist]
   );

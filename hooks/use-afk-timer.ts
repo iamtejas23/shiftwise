@@ -2,6 +2,8 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Platform, Vibration } from 'react-native';
 
+import { askForNotificationPermission } from '@/hooks/use-notification-permission';
+
 import {
   COUNTDOWN_TICK_MS,
   DEFAULT_DURATION_MINUTES,
@@ -808,6 +810,17 @@ export function useAfkTimer() {
     }));
   }
 
+  /** Show the system notification prompt and record the answer. */
+  async function requestNotificationPermission() {
+    const permissionState = await askForNotificationPermission();
+    setState((currentState) => ({
+      ...currentState,
+      permissionState,
+      errorMessage: permissionState === 'granted' ? null : currentState.errorMessage,
+    }));
+    return permissionState;
+  }
+
   let statusMessage = 'Pick a duration, then let the app mind the clock for you.';
   if (state.status === 'running') {
     statusMessage = nextReminder
@@ -843,6 +856,10 @@ export function useAfkTimer() {
             ? 'Expo Go on Android cannot schedule background notifications. Use a dev build or release APK for lock-screen reminders; foreground timer, voice, and vibration still work here.'
             : 'This platform does not support the mobile notification flow used by the AFK timer.'
           : state.errorMessage,
+    permissionState: state.permissionState,
+    requestNotificationPermission,
+    errorMessage: state.errorMessage,
+    startedAt: state.startedAt,
     progress,
     progressPercent,
     remainingMs,

@@ -1,1015 +1,325 @@
-import { AppIcon as Ionicons } from '@/components/ui/app-icon';
-import { Image } from 'expo-image';
-import { useNavigation } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import { useEffect, useLayoutEffect, useState } from 'react';
-import {
-  AppState,
-  KeyboardAvoidingView,
-  Linking,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-  useWindowDimensions,
-} from 'react-native';
-import Animated, {
-  cancelAnimation,
-  Easing,
-  useAnimatedStyle,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withSequence,
-  withTiming,
-} from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, View } from 'react-native';
 
-import { PresetButton } from '@/components/afk/preset-button';
 import { FestivalIcon } from '@/components/holidays/festival-icon';
-import { DURATION_STEP_MINUTES, PRESET_DURATIONS } from '@/constants/afk';
-import { Fonts } from '@/constants/theme';
+import { Button } from '@/components/ui/button';
+import { Chip } from '@/components/ui/chip';
+import { Icon, type IconName } from '@/components/ui/icon';
+import { ListGroup, ListRow } from '@/components/ui/list-row';
+import { Screen } from '@/components/ui/screen';
+import { Text } from '@/components/ui/text';
+import { TimeBand } from '@/components/ui/time-band';
+import {
+  DURATION_STEP_MINUTES,
+  MAX_DURATION_MINUTES,
+  MIN_DURATION_MINUTES,
+  PRESET_DURATIONS,
+} from '@/constants/afk';
+import { radius, space, touch } from '@/constants/tokens';
 import { useAfkTimer } from '@/hooks/use-afk-timer';
 import { useHolidays } from '@/hooks/use-holidays';
-import { TAB_BAR_HIDDEN_STYLE, useTabBarMetrics } from '@/hooks/use-tab-bar-metrics';
+import { useNow } from '@/hooks/use-now';
+import { useRosterShifts } from '@/hooks/use-roster-shifts';
+import { useTheme } from '@/hooks/use-theme';
 import { formatDateKey } from '@/lib/roster-dates';
+import {
+  daySegments,
+  findCurrentOrNextShift,
+  formatClockTime,
+  resolveShiftColor,
+} from '@/lib/shift-display';
 
-function LoadingDot({ delay }: { delay: number }) {
-  const progress = useSharedValue(0);
+const LEAD: Record<string, string> = {
+  idle: 'Break length',
+  running: 'Time left',
+  paused: 'Paused',
+  complete: 'Break over',
+};
 
-  useEffect(() => {
-    progress.value = withDelay(
-      delay,
-      withRepeat(
-        withSequence(
-          withTiming(1, { duration: 360, easing: Easing.out(Easing.cubic) }),
-          withTiming(0, { duration: 420, easing: Easing.inOut(Easing.cubic) })
-        ),
-        -1
-      )
-    );
-
-    return () => cancelAnimation(progress);
-  }, [delay, progress]);
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: 0.4 + progress.value * 0.6,
-    transform: [{ translateY: -5 * progress.value }, { scale: 0.86 + progress.value * 0.14 }],
-  }));
-
-  return <Animated.View style={[styles.loadingDot, animatedStyle]} />;
-}
-
-function SplashLoadingDots() {
-  return (
-    <View accessibilityLabel="Loading" accessibilityRole="progressbar" style={styles.loadingDots}>
-      <LoadingDot delay={0} />
-      <LoadingDot delay={150} />
-      <LoadingDot delay={300} />
-    </View>
-  );
-}
-
-// ─── Circular progress ring (two-halves clip technique) ───────────────────────
-function CircularRing({
-  progress,
-  size = 220,
-  strokeWidth = 16,
-  trackColor = '#D6E7DF',
-  fillColor = '#F17855',
-}: {
-  progress: number;
-  size?: number;
-  strokeWidth?: number;
-  trackColor?: string;
-  fillColor?: string;
-}) {
-  const p = Math.max(0, Math.min(1, progress));
-  const half = size / 2;
-  const deg = p * 360;
-  const rightDeg = Math.min(deg, 180);
-  const leftDeg = Math.max(0, deg - 180);
-
-  return (
-    <View style={{ width: size, height: size }}>
-      {/* Track */}
-      <View
-        style={{
-          position: 'absolute',
-          width: size,
-          height: size,
-          borderRadius: half,
-          borderWidth: strokeWidth,
-          borderColor: trackColor,
-        }}
-      />
-      {/* Right half clip */}
-      <View
-        style={{
-          position: 'absolute',
-          width: half,
-          height: size,
-          right: 0,
-          overflow: 'hidden',
-        }}>
-        <View
-          style={{
-            width: size,
-            height: size,
-            borderRadius: half,
-            borderWidth: strokeWidth,
-            borderColor: fillColor,
-            position: 'absolute',
-            right: 0,
-            transform: [{ rotate: `${rightDeg - 180}deg` }],
-          }}
-        />
-      </View>
-      {/* Left half clip (only once > 50%) */}
-      {p > 0.5 && (
-        <View
-          style={{
-            position: 'absolute',
-            width: half,
-            height: size,
-            left: 0,
-            overflow: 'hidden',
-          }}>
-          <View
-            style={{
-              width: size,
-              height: size,
-              borderRadius: half,
-              borderWidth: strokeWidth,
-              borderColor: fillColor,
-              position: 'absolute',
-              left: 0,
-              transform: [{ rotate: `${leftDeg - 180}deg` }],
-            }}
-          />
-        </View>
-      )}
-    </View>
-  );
-}
-
-// ─── Animated pulse ring (glow around timer when running) ─────────────────────
-function PulseRing({ active, size }: { active: boolean; size: number }) {
-  const scale = useSharedValue(1);
-  const opacity = useSharedValue(0);
-
-  useEffect(() => {
-    if (active) {
-      scale.value = withRepeat(
-        withSequence(
-          withTiming(1.06, { duration: 900, easing: Easing.out(Easing.ease) }),
-          withTiming(1.0, { duration: 900, easing: Easing.in(Easing.ease) })
-        ),
-        -1,
-        false
-      );
-      opacity.value = withTiming(0.35, { duration: 400 });
-    } else {
-      scale.value = withTiming(1, { duration: 300 });
-      opacity.value = withTiming(0, { duration: 300 });
-    }
-  }, [active, opacity, scale]);
-
-  const animStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-    opacity: opacity.value,
-  }));
-
-  return (
-    <Animated.View
-      style={[
-        animStyle,
-        {
-          position: 'absolute',
-          width: size + 24,
-          height: size + 24,
-          borderRadius: (size + 24) / 2,
-          backgroundColor: '#F17855',
-          pointerEvents: 'none',
-        },
-      ]}
-    />
-  );
-}
-
-// ─── Status accent colours ────────────────────────────────────────────────────
-const STATUS_ACCENTS = {
-  idle: '#9AB3A9',
-  running: '#3D927B',
-  paused: '#D48734',
-  complete: '#F17855',
-} as const;
-
-const RING_FILL = {
-  idle: '#C8D9D3',
-  running: '#F17855',
-  paused: '#D48734',
-  complete: '#3D927B',
-} as const;
-
-const OPENING_SCREEN_MS = 3000;
-const openingLogo = require('../../assets/images/splash-icon.png');
-
-// ─── Main Screen ──────────────────────────────────────────────────────────────
-export default function HomeScreen() {
+export default function BreakScreen() {
+  const theme = useTheme();
   const timer = useAfkTimer();
   const holidayStore = useHolidays();
-  const { width: windowWidth } = useWindowDimensions();
-  const navigation = useNavigation();
-  const { resolvedTabBarStyle, scrollBottomPadding } = useTabBarMetrics();
-  const [draftDuration, setDraftDuration] = useState(() => String(timer.durationMinutes));
-  const [openingDelayComplete, setOpeningDelayComplete] = useState(false);
-  const [todayDateKey, setTodayDateKey] = useState(() => formatDateKey(new Date()));
-  const showOpening = !timer.isReady || !openingDelayComplete;
-  const todaysHolidays = (holidayStore.holidays ?? []).filter(
-    (holiday) => holiday.date === todayDateKey
-  );
+  const shifts = useRosterShifts();
+  const now = useNow(timer.status === 'running' ? 1_000 : 30_000);
 
-  useEffect(() => {
-    const updateToday = () => setTodayDateKey(formatDateKey(new Date()));
-    const interval = setInterval(updateToday, 30_000);
-    const appStateSubscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') updateToday();
-    });
-    return () => {
-      clearInterval(interval);
-      appStateSubscription.remove();
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    navigation.setOptions({
-      tabBarStyle: showOpening ? TAB_BAR_HIDDEN_STYLE : resolvedTabBarStyle,
-    });
-  }, [navigation, resolvedTabBarStyle, showOpening]);
-
-  useEffect(() => {
-    const id = setTimeout(() => setOpeningDelayComplete(true), OPENING_SCREEN_MS);
-    return () => clearTimeout(id);
-  }, []);
-
-  function commitDuration() {
-    const v = Number.parseInt(draftDuration, 10);
-    timer.setDurationMinutes(Number.isNaN(v) ? timer.durationMinutes : v);
-  }
-
-  // ─── Splash ───────────────────────────────────────────────────────────────
-  if (showOpening) {
-    return (
-      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <StatusBar style="light" />
-        <View style={styles.openingScreen}>
-          <View style={styles.orbLarge} />
-          <View style={styles.orbSmall} />
-          <View style={styles.openingContent}>
-            <Image contentFit="contain" source={openingLogo} style={styles.openingLogo} />
-            <Text style={styles.openingEyebrow}>Shiftwise</Text>
-            <Text style={styles.openingTitle}>Pause well.{'\n'}Return sharp.</Text>
-            <Text style={styles.openingSubtitle}>
-              {timer.isReady ? 'Loading your AFK desk companion...' : 'Preparing your AFK timer...'}
-            </Text>
-            <SplashLoadingDots />
-          </View>
-          <Text style={styles.openingCredit}>built by Tejas Mane</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
-
-  const ringSize = Math.min(220, Math.max(136, windowWidth - 96));
+  const todayKey = formatDateKey(now);
+  const todaysHolidays = (holidayStore.holidays ?? []).filter((holiday) => holiday.date === todayKey);
   const isRunning = timer.status === 'running';
-  const ringFill = RING_FILL[timer.status];
+  const isActive = isRunning || timer.status === 'paused';
+  const durationMs = timer.durationMinutes * 60_000;
+  const endsAt = isRunning ? now.getTime() + timer.remainingMs : null;
 
-  // ─── Main UI ──────────────────────────────────────────────────────────────
+  // Today's shifts, with the break cut into them.
+  const current = findCurrentOrNextShift(shifts, now);
+  const onShift = current?.isNow ? current.occurrence : null;
+  const segments = daySegments(shifts, todayKey)
+    .filter((segment) => segment.shift.enabled)
+    .map((segment, index) => ({
+      key: `${segment.shift.id}-${index}`,
+      start: segment.start,
+      end: segment.end,
+      color: resolveShiftColor(segment.shift, theme),
+      fromPreviousDay: segment.fromPreviousDay,
+      intoNextDay: segment.intoNextDay,
+    }));
+  const nowMinute = now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+  const breakStart = nowMinute - (isActive ? timer.elapsedMs / 60_000 : 0);
+  const highlight = segments.length
+    ? { start: breakStart, end: Math.min(breakStart + durationMs / 60_000, 24 * 60) }
+    : null;
+
+  const primary: { label: string; icon: IconName; onPress: () => void } = isRunning
+    ? { label: 'Pause', icon: 'pause-outline', onPress: () => void timer.pause() }
+    : timer.status === 'paused'
+      ? { label: 'Resume', icon: 'play-outline', onPress: () => void timer.start() }
+      : { label: 'Start', icon: 'play-outline', onPress: () => void timer.start() };
+
+  const subline = isRunning
+    ? `of ${timer.durationMinutes} min · ends ${endsAt ? formatClockTime(endsAt) : ''}`
+    : timer.status === 'paused'
+      ? `${timer.remainingSummary} left of ${timer.durationMinutes} min`
+      : timer.status === 'complete'
+        ? `${timer.durationMinutes} min break finished`
+        : null;
+
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <StatusBar style="light" />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.select({ ios: 'padding', default: undefined })}>
-        <View style={styles.orbLarge} />
-        <View style={styles.orbSmall} />
-
-        <ScrollView
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: scrollBottomPadding }]}
-          showsVerticalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled">
-
-          {/* ── Header ── */}
-          <View style={styles.header}>
-            <View style={styles.headerRow}>
-              <Ionicons name="timer-outline" size={22} color="#A9DCCB" />
-              <Text style={styles.eyebrow}>Shiftwise</Text>
-            </View>
-            <Text style={styles.title}>Stay AFK without{'\n'}losing the thread.</Text>
-          </View>
-
-          {todaysHolidays.length > 0 ? (
-            <View
-              accessibilityLabel={`${todaysHolidays.map((holiday) => holiday.name).join(', ')} holiday today`}
-              style={styles.festivalCard}>
-              <View style={styles.festivalCopy}>
-                <View style={styles.festivalTodayPill}>
-                  <Ionicons name="sparkles" size={12} color="#FFF8ED" />
-                  <Text style={styles.festivalTodayText}>TODAY’S FESTIVAL</Text>
-                </View>
-                <Text numberOfLines={2} style={styles.festivalName}>
-                  {todaysHolidays[0].name}
-                </Text>
-                <Text numberOfLines={1} style={styles.festivalSubtitle}>
-                  {todaysHolidays.length > 1
-                    ? `+ ${todaysHolidays.length - 1} more celebration${todaysHolidays.length === 2 ? '' : 's'}`
-                    : 'Marked on your roster'}
-                </Text>
-              </View>
-              <View style={styles.festivalArtFrame}>
-                {todaysHolidays[0].icon ? (
-                  <FestivalIcon icon={todaysHolidays[0].icon} size={76} />
-                ) : (
-                  <Ionicons name="calendar" size={42} color="#B94E2B" />
-                )}
-              </View>
-            </View>
+    <Screen
+      title="Break"
+      loading={!timer.isReady}
+      footer={
+        <View style={styles.actions}>
+          {timer.canReset ? (
+            <Button label="Reset" variant="text" icon="refresh-outline" onPress={() => void timer.reset()} />
           ) : null}
+          <Button
+            label={primary.label}
+            icon={primary.icon}
+            size="large"
+            onPress={primary.onPress}
+            style={styles.primary}
+          />
+        </View>
+      }>
+      <View style={styles.clock}>
+        <Text variant="secondary" weight="medium" tone="muted">
+          {LEAD[timer.status]}
+        </Text>
+        <Text
+          variant="hero"
+          tabular
+          accessibilityLabel={`${LEAD[timer.status]}: ${timer.remainingSummary}`}
+          accessibilityRole="timer">
+          {timer.countdownLabel}
+        </Text>
+        {subline ? <Text tone="muted">{subline}</Text> : null}
 
-          {/* ── Timer Ring Card ── */}
-          <View style={styles.timerCard}>
-            {/* Status + session row */}
-            <View style={styles.heroHeaderRow}>
-              <View style={[styles.statusPill, { backgroundColor: STATUS_ACCENTS[timer.status] }]}>
-                <Ionicons
-                  name={
-                    timer.status === 'running'
-                      ? 'radio-button-on'
-                      : timer.status === 'paused'
-                        ? 'pause-circle'
-                        : timer.status === 'complete'
-                          ? 'checkmark-circle'
-                          : 'ellipse-outline'
-                  }
-                  size={12}
-                  color="#F5F2E9"
-                  style={{ marginRight: 5 }}
-                />
-                <Text style={styles.statusPillText}>{timer.statusLabel}</Text>
-              </View>
-              <View style={styles.sessionBadge}>
-                <Ionicons name="trophy-outline" size={13} color="#45554E" />
-                <Text style={styles.heroMeta}>{timer.sessionCount} sessions</Text>
-              </View>
-            </View>
+        <View
+          accessibilityLabel={`${timer.progressPercent}% of the break used`}
+          accessibilityRole="progressbar"
+          accessibilityValue={{ min: 0, max: 100, now: timer.progressPercent }}
+          style={[styles.progressTrack, { backgroundColor: theme.color.track }]}>
+          <View
+            style={[
+              styles.progressFill,
+              { backgroundColor: theme.color.ink, width: `${Math.min(100, timer.progress * 100)}%` },
+            ]}
+          />
+        </View>
 
-            {/* Circular ring */}
-            <View style={styles.ringWrap}>
-              <PulseRing active={isRunning} size={ringSize} />
-              <CircularRing
-                progress={timer.progress}
-                size={ringSize}
-                strokeWidth={18}
-                trackColor="#D6E7DF"
-                fillColor={ringFill}
-              />
-              {/* Center content */}
-              <View style={[styles.ringCenter, { pointerEvents: 'none' }]}>
-                <Text style={styles.countdown}>{timer.countdownLabel}</Text>
-                <Text style={styles.progressPct}>{timer.progressPercent}%</Text>
-              </View>
-            </View>
+        {isRunning ? (
+          <Text variant="secondary" tone="muted" accessibilityLiveRegion="polite">
+            Next reminder in {timer.nextReminderSummary}
+          </Text>
+        ) : null}
+      </View>
 
-            {/* Metric cards */}
-            <View style={styles.metricRow}>
-              <View style={styles.metricCard}>
-                <Ionicons name="time-outline" size={14} color="#6A756F" />
-                <Text style={styles.metricLabel}>Remaining</Text>
-                <Text style={styles.metricValue}>{timer.remainingSummary}</Text>
-              </View>
-              <View style={styles.metricCard}>
-                <Ionicons name="hourglass-outline" size={14} color="#6A756F" />
-                <Text style={styles.metricLabel}>Duration</Text>
-                <Text style={styles.metricValue}>{timer.durationMinutes}m</Text>
-              </View>
-              <View style={styles.metricCard}>
-                <Ionicons name="notifications-outline" size={14} color="#6A756F" />
-                <Text style={styles.metricLabel}>Next nudge</Text>
-                <Text style={styles.metricValue}>{timer.nextReminderSummary}</Text>
-              </View>
-            </View>
-
-            <Text style={styles.heroMessage}>{timer.statusMessage}</Text>
-          </View>
-
-          {/* ── Session Controls ── */}
-          <View style={styles.controlsCard}>
-            <Text style={styles.sectionEyebrow}>Session Controls</Text>
-
-            <View style={styles.controlRow}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={timer.start}
-                style={[styles.primaryButton, timer.status === 'running' && styles.buttonDisabledOp]}>
-                <Ionicons
-                  name={timer.status === 'paused' ? 'play-forward' : 'play'}
-                  size={20}
-                  color="#FFF7EF"
-                />
-                <Text style={styles.primaryButtonText}>
-                  {timer.status === 'paused' ? 'Resume' : 'Start'}
-                </Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                disabled={!timer.canPause}
-                onPress={timer.pause}
-                style={[styles.secondaryButton, !timer.canPause && styles.buttonDisabledOp]}>
-                <Ionicons name="pause" size={20} color="#102A27" />
-                <Text style={styles.secondaryButtonText}>Pause</Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                disabled={!timer.canReset}
-                onPress={timer.reset}
-                style={[styles.ghostButton, !timer.canReset && styles.buttonDisabledOp]}>
-                <Ionicons name="refresh" size={18} color="#102A27" />
-                <Text style={styles.ghostButtonText}>Reset</Text>
-              </Pressable>
-            </View>
-
-            <Text style={styles.helperText}>
-              Reminders at ~82%, ~95%, and 100% of the selected duration — delivered as system
-              notifications even when the screen is off or the app is closed.
+      {segments.length ? (
+        <View style={styles.block}>
+          <View style={styles.rowBetween}>
+            <Text variant="secondary" weight="semibold" tone="muted">
+              Today
             </Text>
+            {onShift ? (
+              <Text variant="secondary" tone="muted" tabular>
+                Shift ends {formatClockTime(onShift.endMs)}
+              </Text>
+            ) : null}
           </View>
+          <TimeBand
+            segments={segments}
+            height={16}
+            nowMinute={isActive ? null : nowMinute}
+            highlight={highlight}
+            showHours
+            accessibilityLabel={
+              onShift
+                ? `Today's shift ends at ${formatClockTime(onShift.endMs)}. Break shown in dark.`
+                : "Today's shifts, with the break shown in dark"
+            }
+          />
+        </View>
+      ) : null}
 
-          {/* ── Break Length ── */}
-          <View style={styles.sectionCard}>
-            <View style={styles.sectionHeaderRow}>
-              <Ionicons name="alarm-outline" size={18} color="#6E7B74" />
-              <Text style={styles.sectionEyebrow}>Break Length</Text>
-            </View>
-            <Text style={styles.sectionTitle}>5 – 120 minutes</Text>
-
-            <View style={styles.durationEditor}>
-              <Pressable
-                accessibilityRole="button"
-                disabled={!timer.canEditDuration}
-                onPress={() => timer.nudgeDuration(-DURATION_STEP_MINUTES)}
-                style={[styles.nudgeButton, !timer.canEditDuration && styles.buttonDisabledOp]}>
-                <Ionicons name="remove" size={22} color="#F5F2E9" />
-              </Pressable>
-
-              <View
-                style={[
-                  styles.durationInputWrap,
-                  !timer.canEditDuration && styles.inputWrapDisabled,
-                ]}>
-                <Text style={styles.durationInputLabel}>Minutes</Text>
-                <TextInput
-                  key={timer.durationMinutes}
-                  value={draftDuration}
-                  onChangeText={setDraftDuration}
-                  onBlur={commitDuration}
-                  onSubmitEditing={commitDuration}
-                  editable={timer.canEditDuration}
-                  keyboardType="number-pad"
-                  maxLength={3}
-                  selectTextOnFocus={timer.canEditDuration}
-                  selectionColor="#F17855"
-                  style={styles.durationInput}
-                />
-              </View>
-
-              <Pressable
-                accessibilityRole="button"
-                disabled={!timer.canEditDuration}
-                onPress={() => timer.nudgeDuration(DURATION_STEP_MINUTES)}
-                style={[styles.nudgeButton, !timer.canEditDuration && styles.buttonDisabledOp]}>
-                <Ionicons name="add" size={22} color="#F5F2E9" />
-              </Pressable>
-            </View>
-
-            <View style={styles.presetRow}>
-              {PRESET_DURATIONS.map((preset) => (
-                <PresetButton
-                  key={preset}
-                  active={preset === timer.durationMinutes}
-                  disabled={!timer.canEditDuration}
-                  label={`${preset}m`}
-                  onPress={() => timer.setDurationMinutes(preset)}
-                />
-              ))}
-            </View>
+      {timer.canEditDuration ? (
+        <View style={styles.block}>
+          <View style={styles.stepper}>
+            <StepButton
+              icon="remove-outline"
+              label={`${DURATION_STEP_MINUTES} minutes less`}
+              disabled={timer.durationMinutes <= MIN_DURATION_MINUTES}
+              onPress={() => timer.nudgeDuration(-DURATION_STEP_MINUTES)}
+            />
+            <Text variant="title" tabular align="center" style={styles.stepValue} accessibilityLiveRegion="polite">
+              {timer.durationMinutes} min
+            </Text>
+            <StepButton
+              icon="add-outline"
+              label={`${DURATION_STEP_MINUTES} minutes more`}
+              disabled={timer.durationMinutes >= MAX_DURATION_MINUTES}
+              onPress={() => timer.nudgeDuration(DURATION_STEP_MINUTES)}
+            />
           </View>
+          <View accessibilityRole="radiogroup" style={styles.presets}>
+            {PRESET_DURATIONS.map((minutes) => (
+              <Chip
+                key={minutes}
+                grow
+                tabular
+                label={`${minutes} min`}
+                selected={timer.durationMinutes === minutes}
+                onPress={() => timer.setDurationMinutes(minutes)}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
 
-          {timer.permissionMessage ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => Linking.openSettings()}
-              style={styles.permissionNote}>
-              <View style={styles.permissionNoteTop}>
-                <Ionicons name="notifications-off-outline" size={18} color="#7D3C22" />
-                <Text style={styles.permissionNoteTitle}>Notifications</Text>
-              </View>
-              <Text style={styles.permissionNoteText}>{timer.permissionMessage}</Text>
-            </Pressable>
-          ) : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+      {todaysHolidays.length ? (
+        <View style={styles.holiday}>
+          {todaysHolidays[0].icon ? <FestivalIcon icon={todaysHolidays[0].icon} size={24} /> : null}
+          <Text tone="muted" style={styles.flex}>
+            {todaysHolidays.map((holiday) => holiday.name).join(', ')} today
+          </Text>
+        </View>
+      ) : null}
+
+      {timer.permissionState === 'denied' ? (
+        <ListGroup>
+          <ListRow
+            icon="notifications-off-outline"
+            title="Notifications are off"
+            subtitle="Reminders won't sound with the screen off. Tap to allow."
+            onPress={() => void timer.requestNotificationPermission()}
+          />
+        </ListGroup>
+      ) : timer.permissionState === 'unsupported' ? (
+        <ListGroup>
+          <ListRow
+            icon="notifications-off-outline"
+            title="Background reminders unavailable"
+            subtitle="Expo Go can't schedule them. The installed app can."
+          />
+        </ListGroup>
+      ) : timer.errorMessage ? (
+        <Text variant="secondary" tone="danger" accessibilityRole="alert">
+          {timer.errorMessage}
+        </Text>
+      ) : null}
+    </Screen>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
+function StepButton({
+  icon,
+  label,
+  disabled,
+  onPress,
+}: {
+  icon: IconName;
+  label: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.stepButton,
+        { borderColor: theme.color.line },
+        pressed && { backgroundColor: theme.color.pressed },
+        disabled && styles.disabled,
+      ]}>
+      <Icon name={icon} color={theme.color.ink} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  safeArea: {
+  flex: {
     flex: 1,
-    backgroundColor: '#102A27',
   },
-  flex: { flex: 1 },
-  scrollContent: {
-    paddingHorizontal: 18,
-    paddingTop: 8,
-    gap: 16,
+  clock: {
+    gap: space.xs,
+    paddingTop: space.lg,
   },
-
-  // Splash
-  openingScreen: {
-    flex: 1,
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 28,
-  },
-  openingContent: {
-    alignItems: 'center',
-    flex: 1,
-    justifyContent: 'center',
-  },
-  openingLogo: {
-    height: 160,
-    marginBottom: 22,
-    width: 160,
-  },
-  openingEyebrow: {
-    color: '#A9DCCB',
-    fontFamily: Fonts.mono,
-    fontSize: 13,
-    letterSpacing: 1.8,
-    marginBottom: 12,
-    textTransform: 'uppercase',
-  },
-  openingTitle: {
-    color: '#F5F2E9',
-    fontFamily: Fonts.rounded,
-    fontSize: 34,
-    lineHeight: 40,
-    marginBottom: 10,
-    textAlign: 'center',
-  },
-  openingSubtitle: {
-    color: '#D0D9D4',
-    fontSize: 15,
-    lineHeight: 22,
-    textAlign: 'center',
-  },
-  loadingDots: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 9,
-    height: 24,
-    justifyContent: 'center',
-    marginTop: 18,
-  },
-  loadingDot: {
-    backgroundColor: '#F17855',
-    borderRadius: 5,
+  progressTrack: {
+    borderRadius: radius.band,
     height: 8,
-    width: 8,
-  },
-  openingCredit: {
-    color: '#9AB3A9',
-    fontFamily: Fonts.mono,
-    fontSize: 12,
-    letterSpacing: 1.2,
-    textAlign: 'center',
-  },
-
-  // Orbs
-  orbLarge: {
-    position: 'absolute',
-    top: -40,
-    right: -70,
-    width: 220,
-    height: 220,
-    borderRadius: 999,
-    backgroundColor: 'rgba(59, 143, 120, 0.28)',
-  },
-  orbSmall: {
-    position: 'absolute',
-    bottom: 120,
-    left: -50,
-    width: 160,
-    height: 160,
-    borderRadius: 999,
-    backgroundColor: 'rgba(228, 110, 66, 0.2)',
-  },
-
-  // Header
-  header: { gap: 8, marginTop: 10 },
-  festivalCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFF1DE',
-    borderColor: 'rgba(241, 120, 85, 0.45)',
-    borderRadius: 22,
-    borderWidth: 1,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    minHeight: 124,
+    marginTop: space.lg,
     overflow: 'hidden',
-    paddingHorizontal: 18,
-    paddingVertical: 15,
   },
-  festivalCopy: { flex: 1, gap: 6, minWidth: 0, paddingRight: 8 },
-  festivalTodayPill: {
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: '#D65C39',
-    borderRadius: 99,
-    flexDirection: 'row',
-    gap: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+  progressFill: {
+    borderRadius: radius.band,
+    height: '100%',
   },
-  festivalTodayText: {
-    color: '#FFF8ED',
-    fontFamily: Fonts.mono,
-    fontSize: 9,
-    letterSpacing: 0.7,
+  block: {
+    gap: space.md,
   },
-  festivalName: { color: '#102A27', fontFamily: Fonts.rounded, fontSize: 22, lineHeight: 27 },
-  festivalSubtitle: { color: '#6A756F', fontSize: 13 },
-  festivalArtFrame: {
-    alignItems: 'center',
-    backgroundColor: '#F8D9B1',
-    borderColor: 'rgba(214, 92, 57, 0.16)',
-    borderRadius: 24,
-    borderWidth: 1,
-    height: 94,
-    justifyContent: 'center',
-    width: 94,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  eyebrow: {
-    color: '#A9DCCB',
-    fontFamily: Fonts.mono,
-    fontSize: 13,
-    letterSpacing: 1.8,
-    textTransform: 'uppercase',
-  },
-  title: {
-    color: '#F5F2E9',
-    fontFamily: Fonts.rounded,
-    fontSize: 34,
-    lineHeight: 40,
-  },
-
-  // Timer card
-  timerCard: {
-    backgroundColor: 'rgba(246, 239, 229, 0.97)',
-    borderRadius: 28,
-    gap: 18,
-    padding: 22,
-    boxShadow: '0px 12px 20px rgba(4, 18, 15, 0.3)',
-    elevation: 8,
-    alignItems: 'center',
-  },
-  heroHeaderRow: {
-    alignSelf: 'stretch',
-    alignItems: 'center',
+  rowBetween: {
+    alignItems: 'baseline',
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
-  statusPill: {
-    borderRadius: 999,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+  stepper: {
+    alignItems: 'center',
     flexDirection: 'row',
-    alignItems: 'center',
+    gap: space.lg,
   },
-  statusPillText: {
-    color: '#F5F2E9',
-    fontFamily: Fonts.mono,
-    fontSize: 12,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-  },
-  sessionBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  heroMeta: {
-    color: '#45554E',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  ringWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  ringCenter: {
-    position: 'absolute',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  countdown: {
-    color: '#102A27',
-    fontFamily: Fonts.mono,
-    fontSize: 52,
-    letterSpacing: -2,
-  },
-  progressPct: {
-    color: '#6A756F',
-    fontFamily: Fonts.mono,
-    fontSize: 14,
-    marginTop: 2,
-  },
-  metricRow: {
-    alignSelf: 'stretch',
-    flexDirection: 'row',
-    gap: 10,
-  },
-  metricCard: {
-    backgroundColor: '#EFE4D3',
-    borderRadius: 20,
+  stepValue: {
     flex: 1,
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 12,
+  },
+  stepButton: {
     alignItems: 'center',
-  },
-  metricLabel: {
-    color: '#6A756F',
-    fontSize: 10,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  metricValue: {
-    color: '#102A27',
-    fontFamily: Fonts.rounded,
-    fontSize: 15,
-  },
-  heroMessage: {
-    alignSelf: 'stretch',
-    color: '#31413A',
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: 'center',
-  },
-
-  // Controls card
-  controlsCard: {
-    backgroundColor: 'rgba(246, 239, 229, 0.95)',
-    borderRadius: 24,
-    gap: 14,
-    padding: 20,
-  },
-  controlRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  primaryButton: {
-    alignItems: 'center',
-    backgroundColor: '#F17855',
-    borderRadius: 18,
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
+    borderRadius: radius.control,
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    height: 56,
     justifyContent: 'center',
-    minHeight: 56,
-    paddingHorizontal: 14,
+    width: 72,
   },
-  primaryButtonText: {
-    color: '#FFF7EF',
-    fontFamily: Fonts.rounded,
-    fontSize: 17,
+  disabled: {
+    opacity: 0.4,
   },
-  secondaryButton: {
+  presets: {
+    flexDirection: 'row',
+    gap: space.sm,
+  },
+  holiday: {
     alignItems: 'center',
-    backgroundColor: '#D6E7DF',
-    borderRadius: 18,
+    flexDirection: 'row',
+    gap: space.sm,
+    minHeight: touch.min,
+  },
+  actions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space.sm,
+  },
+  primary: {
     flex: 1,
-    flexDirection: 'row',
-    gap: 6,
-    justifyContent: 'center',
-    minHeight: 56,
-    paddingHorizontal: 14,
-  },
-  secondaryButtonText: {
-    color: '#102A27',
-    fontFamily: Fonts.rounded,
-    fontSize: 17,
-  },
-  ghostButton: {
-    alignItems: 'center',
-    backgroundColor: 'transparent',
-    borderColor: '#9CAEA6',
-    borderRadius: 18,
-    borderWidth: 1.5,
-    flex: 1,
-    flexDirection: 'row',
-    gap: 6,
-    justifyContent: 'center',
-    minHeight: 56,
-    paddingHorizontal: 14,
-  },
-  ghostButtonText: {
-    color: '#102A27',
-    fontFamily: Fonts.rounded,
-    fontSize: 17,
-  },
-  buttonDisabledOp: { opacity: 0.42 },
-
-  // Section cards
-  sectionCard: {
-    backgroundColor: 'rgba(246, 239, 229, 0.92)',
-    borderRadius: 24,
-    gap: 14,
-    padding: 20,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  sectionEyebrow: {
-    color: '#6E7B74',
-    fontFamily: Fonts.mono,
-    fontSize: 12,
-    letterSpacing: 1.2,
-    textTransform: 'uppercase',
-  },
-  sectionTitle: {
-    color: '#102A27',
-    fontFamily: Fonts.rounded,
-    fontSize: 22,
-    lineHeight: 28,
-  },
-
-  // Duration editor
-  durationEditor: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 12,
-  },
-  nudgeButton: {
-    alignItems: 'center',
-    backgroundColor: '#16362E',
-    borderRadius: 18,
-    height: 58,
-    justifyContent: 'center',
-    width: 58,
-  },
-  durationInputWrap: {
-    backgroundColor: '#EFE4D3',
-    borderRadius: 22,
-    flex: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  inputWrapDisabled: { opacity: 0.55 },
-  durationInputLabel: {
-    color: '#6A756F',
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 2,
-    textTransform: 'uppercase',
-  },
-  durationInput: {
-    color: '#102A27',
-    fontFamily: Fonts.rounded,
-    fontSize: 34,
-    padding: 0,
-  },
-  presetRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  helperText: {
-    color: '#41524A',
-    fontSize: 13,
-    lineHeight: 20,
-  },
-
-  // Settings
-  divider: {
-    height: 1,
-    backgroundColor: '#D6C9B8',
-    marginVertical: 2,
-  },
-  permissionNote: {
-    backgroundColor: '#F4D5C8',
-    borderColor: '#E8A898',
-    borderRadius: 16,
-    borderWidth: 1,
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  permissionNoteTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  permissionNoteTitle: {
-    color: '#7D3C22',
-    fontFamily: Fonts.rounded,
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  permissionNoteText: {
-    color: '#7D3C22',
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  permissionNoteCta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 2,
-  },
-  permissionNoteCtaText: {
-    color: '#7D3C22',
-    fontSize: 13,
-    fontWeight: '700',
-    textDecorationLine: 'underline',
-  },
-  testVoiceRow: {
-    alignItems: 'center',
-    backgroundColor: '#EFE4D3',
-    borderRadius: 18,
-    flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  testVoiceCopy: {
-    flex: 1,
-    gap: 4,
-  },
-  testVoiceIconRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  testVoiceLabel: {
-    color: '#102A27',
-    fontFamily: Fonts.rounded,
-    fontSize: 16,
-  },
-  testVoiceHint: {
-    color: '#41524A',
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  testVoiceButton: {
-    alignItems: 'center',
-    backgroundColor: '#16362E',
-    borderRadius: 14,
-    flexDirection: 'row',
-    gap: 6,
-    justifyContent: 'center',
-    minHeight: 44,
-    minWidth: 80,
-    paddingHorizontal: 14,
-  },
-  testVoiceButtonText: {
-    color: '#F5F2E9',
-    fontFamily: Fonts.rounded,
-    fontSize: 15,
-  },
-
-  // Footer
-  footerCredit: {
-    color: '#5A7269',
-    fontFamily: Fonts.mono,
-    fontSize: 12,
-    letterSpacing: 1.2,
-    textAlign: 'center',
-    paddingTop: 4,
   },
 });

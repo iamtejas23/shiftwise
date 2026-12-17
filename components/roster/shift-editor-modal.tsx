@@ -1,27 +1,42 @@
-import { AppIcon as Ionicons } from '@/components/ui/app-icon';
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import Animated, { FadeIn, ReduceMotion } from 'react-native-reanimated';
 
-import { DateFieldButton } from '@/components/roster/date-field-button';
 import { DatePickerSheet } from '@/components/roster/date-picker-sheet';
-
-import { NOTIFY_BEFORE_OPTIONS, SHIFT_PALETTE } from '@/constants/roster';
-import {
-  SHIFT_EMOJI_OPTIONS,
-  SHIFT_KIND_ORDER,
-  getShiftKindPreset,
-} from '@/constants/shift-style';
-import { SettingSwitch } from '@/components/afk/setting-switch';
-import { compareDateKeys, formatDayHeading } from '@/lib/roster-dates';
-import {
-  MAX_SHIFT_RANGE_DAYS,
-  addDaysToDateKey,
-  normalizeShiftDateRange,
-} from '@/lib/roster-shift-dates';
-import { countDaysInShiftRange } from '@/lib/roster-weekdays';
+import { TimePickerSheet } from '@/components/roster/time-picker-sheet';
 import { WeekdaySelector } from '@/components/roster/weekday-selector';
-import { applyShiftKindPreset, applyStartTimeAutoStyle, resolveShiftEmoji } from '@/lib/shift-style';
-import { Fonts } from '@/constants/theme';
+import { Button } from '@/components/ui/button';
+import { Chip } from '@/components/ui/chip';
+import { Icon } from '@/components/ui/icon';
+import { ListGroup, ListRow, SwitchRow } from '@/components/ui/list-row';
+import { Sheet } from '@/components/ui/sheet';
+import { Text } from '@/components/ui/text';
+import { TimeBand } from '@/components/ui/time-band';
+import { NOTIFY_BEFORE_OPTIONS } from '@/constants/roster';
+import { SHIFT_EMOJI_OPTIONS, SHIFT_KIND_ORDER, SHIFT_KIND_PRESETS, getShiftKindPreset } from '@/constants/shift-style';
+import {
+  SHIFT_KIND_COLOR_KEY,
+  SHIFT_SWATCH_KEYS,
+  fontFamilies,
+  motion,
+  radius,
+  space,
+  storedSwatchColor,
+  swatchKeyForStoredColor,
+  typeScale,
+} from '@/constants/tokens';
+import { useTheme } from '@/hooks/use-theme';
+import { compareDateKeys, formatShortDate } from '@/lib/roster-dates';
+import { MAX_SHIFT_RANGE_DAYS, addDaysToDateKey } from '@/lib/roster-shift-dates';
+import { countDaysInShiftRange } from '@/lib/roster-weekdays';
+import {
+  MINUTES_PER_DAY,
+  resolveShiftColor,
+  shiftDurationLabel,
+  shiftSpan,
+  userChosenEmoji,
+} from '@/lib/shift-display';
+import { applyShiftKindPreset, applyStartTimeAutoStyle } from '@/lib/shift-style';
 import type { RosterShift, ShiftKind } from '@/types/roster';
 
 type ShiftEditorModalProps = {
@@ -32,251 +47,317 @@ type ShiftEditorModalProps = {
   visible: boolean;
 };
 
-export function ShiftEditorModal({
-  onClose,
-  onDelete,
-  onSave,
-  shift,
-  visible,
-}: ShiftEditorModalProps) {
-  const [datePickerTarget, setDatePickerTarget] = useState<'from' | 'until' | null>(null);
-  const displayEmoji = resolveShiftEmoji(shift);
-  const rangeDays = countDaysInShiftRange(shift);
-  const range = normalizeShiftDateRange(shift.date, shift.endDate);
+const DEFAULT_EMOJIS = new Set(SHIFT_KIND_PRESETS.map((preset) => preset.emoji));
+const ICON_OPTIONS = SHIFT_EMOJI_OPTIONS.filter((emoji) => !DEFAULT_EMOJIS.has(emoji));
+
+const QUICK_RANGES = [
+  { label: '1 day', days: 0 },
+  { label: '1 week', days: 6 },
+  { label: '2 weeks', days: 13 },
+  { label: '1 month', days: 29 },
+];
+
+function SectionTitle({ children }: { children: string }) {
+  return (
+    <Text accessibilityRole="header" variant="secondary" weight="semibold" tone="muted">
+      {children}
+    </Text>
+  );
+}
+
+export function ShiftEditorModal({ onClose, onDelete, onSave, shift, visible }: ShiftEditorModalProps) {
+  const theme = useTheme();
+  const [datePicker, setDatePicker] = useState<'from' | 'until' | null>(null);
+  const [timePicker, setTimePicker] = useState<'start' | 'end' | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const color = resolveShiftColor(shift, theme);
+  const span = shiftSpan(shift);
+  const dayCount = countDaysInShiftRange(shift);
+  const chosenEmoji = userChosenEmoji(shift);
+  const kindColorKey = SHIFT_KIND_COLOR_KEY[shift.kind];
+  const storedUpper = shift.color.trim().toUpperCase();
+  const isNewSwatch = SHIFT_SWATCH_KEYS.some(
+    (key) => storedSwatchColor(key).toUpperCase() === storedUpper
+  );
+  // Legacy defaults on a standard type follow the type, which is what "Match type" means.
+  const isAutoColor =
+    !storedUpper ||
+    (!isNewSwatch &&
+      (shift.kind !== 'custom' ||
+        storedUpper === getShiftKindPreset('custom').color.toUpperCase()));
+  const storedSwatch = isAutoColor ? null : swatchKeyForStoredColor(shift.color);
+
+  const segments = span
+    ? [
+        {
+          key: 'day',
+          start: span.start,
+          end: Math.min(span.end, MINUTES_PER_DAY),
+          color,
+          intoNextDay: span.crossesMidnight,
+        },
+        ...(span.crossesMidnight
+          ? [{ key: 'next', start: 0, end: span.end - MINUTES_PER_DAY, color, fromPreviousDay: true }]
+          : []),
+      ]
+    : [];
 
   function applyKind(kind: ShiftKind) {
     onSave(applyShiftKindPreset(kind, shift));
   }
 
+  function confirmDelete() {
+    if (!onDelete) {
+      return;
+    }
+    Alert.alert('Remove this shift?', `${shift.name}, ${shift.startTime}–${shift.endTime}. This can't be undone.`, [
+      { text: 'Keep', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: onDelete },
+    ]);
+  }
+
+  const inputStyle = [
+    styles.input,
+    { backgroundColor: theme.color.track, color: theme.color.ink },
+  ];
+
   return (
-    <Modal animationType="slide" onRequestClose={onClose} transparent visible={visible}>
-      <View style={styles.backdrop}>
-        <View style={styles.sheet}>
-          <View style={styles.handle} />
-          <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-            <View style={styles.heroRow}>
-              <View style={[styles.heroEmojiWrap, { backgroundColor: `${shift.color}22` }]}>
-                <Text style={styles.heroEmoji}>{displayEmoji}</Text>
-              </View>
-              <View style={styles.heroCopy}>
-                <Text style={styles.title}>Customize shift</Text>
-                <Text style={styles.heroHint}>Pick a type, emoji, color, and times — all yours.</Text>
-              </View>
-            </View>
-
-            <Text style={styles.label}>Shift type</Text>
-            <View style={styles.kindRow}>
-              {SHIFT_KIND_ORDER.map((kind) => {
-                const preset = getShiftKindPreset(kind);
-                const active = shift.kind === kind;
-                return (
-                  <Pressable
-                    key={kind}
-                    accessibilityRole="button"
-                    onPress={() => applyKind(kind)}
-                    style={[styles.kindChip, active && styles.kindChipActive]}>
-                    <Text style={styles.kindChipEmoji}>{preset.emoji}</Text>
-                    <Text style={[styles.kindChipText, active && styles.kindChipTextActive]}>
-                      {preset.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Text style={styles.label}>Emoji</Text>
-            <View style={styles.emojiRow}>
-              {SHIFT_EMOJI_OPTIONS.map((emoji) => (
-                <Pressable
-                  key={emoji}
-                  accessibilityRole="button"
-                  onPress={() => onSave({ emoji, kind: 'custom' })}
-                  style={[styles.emojiChip, shift.emoji === emoji && styles.emojiChipActive]}>
-                  <Text style={styles.emojiChipText}>{emoji}</Text>
-                </Pressable>
-              ))}
-            </View>
-            <TextInput
-              value={shift.emoji}
-              onChangeText={(emoji) => onSave({ emoji, kind: 'custom' })}
-              placeholder="Or type any emoji"
-              placeholderTextColor="#9AA89F"
-              style={styles.input}
+    <Sheet
+      visible={visible}
+      title={shift.name}
+      onClose={onClose}
+      footer={
+        <>
+          {onDelete ? (
+            <Button label="Remove" variant="danger" icon="trash-outline" onPress={confirmDelete} />
+          ) : null}
+          <View style={styles.spacer} />
+          <Button label="Done" onPress={onClose} />
+        </>
+      }>
+      {/* 1. Type */}
+      <View style={styles.section}>
+        <SectionTitle>Type</SectionTitle>
+        <View accessibilityRole="radiogroup" style={styles.wrapRow}>
+          {SHIFT_KIND_ORDER.map((kind) => (
+            <Chip
+              key={kind}
+              label={getShiftKindPreset(kind).label}
+              dotColor={theme.shift[SHIFT_KIND_COLOR_KEY[kind]]}
+              selected={shift.kind === kind}
+              onPress={() => applyKind(kind)}
             />
-
-            <Text style={styles.label}>Dates (tap to open calendar)</Text>
-            <DateFieldButton
-              label="From"
-              dateKey={shift.date}
-              onPress={() => setDatePickerTarget('from')}
-            />
-            <DateFieldButton
-              label="Until (repeat daily)"
-              dateKey={shift.endDate}
-              onPress={() => setDatePickerTarget('until')}
-            />
-            <Text style={styles.dateHint}>
-              {range.date === range.endDate
-                ? 'Single day only'
-                : `${formatDayHeading(range.endDate)} · ${rangeDays} day${rangeDays === 1 ? '' : 's'} total`}
-            </Text>
-
-            <Text style={styles.label}>Quick range</Text>
-            <View style={styles.optionRow}>
-              {[
-                { label: '1 day', days: 0 },
-                { label: '1 week', days: 6 },
-                { label: '2 weeks', days: 13 },
-                { label: '1 month', days: 29 },
-              ].map((option) => (
-                <Pressable
-                  key={option.label}
-                  accessibilityRole="button"
-                  onPress={() =>
-                    onSave({
-                      endDate: addDaysToDateKey(shift.date, option.days),
-                    })
-                  }
-                  style={styles.optionChip}>
-                  <Text style={styles.optionChipText}>{option.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-            <Text style={styles.rangeCapHint}>
-              Up to {MAX_SHIFT_RANGE_DAYS} days per shift for reminders.
-            </Text>
-
-            <Text style={styles.label}>Repeat on these days</Text>
-            <WeekdaySelector
-              accentColor={shift.color}
-              weekdays={shift.weekdays}
-              onChange={(weekdays) => onSave({ weekdays })}
-            />
-
-            <Text style={styles.label}>Shift name</Text>
-            <TextInput
-              value={shift.name}
-              onChangeText={(name) => onSave({ name })}
-              placeholder="Morning shift"
-              placeholderTextColor="#9AA89F"
-              style={styles.input}
-            />
-
-            <Text style={styles.label}>Notes (optional)</Text>
-            <TextInput
-              value={shift.notes}
-              onChangeText={(notes) => onSave({ notes })}
-              placeholder="Ward B, station desk, relief at 14:00..."
-              placeholderTextColor="#9AA89F"
-              multiline
-              style={[styles.input, styles.notesInput]}
-            />
-
-            <View style={styles.timeRow}>
-              <View style={styles.timeField}>
-                <Text style={styles.label}>Start</Text>
-                <TextInput
-                  value={shift.startTime}
-                  onChangeText={(startTime) =>
-                    onSave({
-                      startTime,
-                      ...applyStartTimeAutoStyle(startTime, shift),
-                    })
-                  }
-                  placeholder="09:00"
-                  placeholderTextColor="#9AA89F"
-                  style={styles.input}
-                />
-              </View>
-              <View style={styles.timeField}>
-                <Text style={styles.label}>End</Text>
-                <TextInput
-                  value={shift.endTime}
-                  onChangeText={(endTime) => onSave({ endTime })}
-                  placeholder="17:00"
-                  placeholderTextColor="#9AA89F"
-                  style={styles.input}
-                />
-              </View>
-            </View>
-
-            <Text style={styles.label}>Accent color</Text>
-            <View style={styles.paletteRow}>
-              {SHIFT_PALETTE.map((color) => (
-                <Pressable
-                  key={color}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Set shift color ${color}`}
-                  accessibilityState={{ selected: shift.color === color }}
-                  onPress={() => onSave({ color })}
-                  style={[
-                    styles.paletteSwatch,
-                    { backgroundColor: color },
-                    shift.color === color && styles.paletteSwatchActive,
-                  ]}
-                />
-              ))}
-            </View>
-
-            <SettingSwitch
-              label="Shift reminder"
-              description="Local notification before this shift starts."
-              value={shift.notifyAtStart}
-              onValueChange={(notifyAtStart) => onSave({ notifyAtStart })}
-            />
-
-            <SettingSwitch
-              label="Shift ending reminder"
-              description="Notify 5 minutes before this shift ends."
-              value={shift.notifyAtEnd}
-              onValueChange={(notifyAtEnd) => onSave({ notifyAtEnd })}
-            />
-
-            <Text style={styles.label}>Notify before start</Text>
-            <View style={styles.optionRow}>
-              {NOTIFY_BEFORE_OPTIONS.map((minutes) => (
-                <Pressable
-                  key={minutes}
-                  accessibilityRole="button"
-                  disabled={!shift.notifyAtStart}
-                  onPress={() => onSave({ notifyMinutesBefore: minutes })}
-                  style={[
-                    styles.optionChip,
-                    shift.notifyMinutesBefore === minutes && styles.optionChipActive,
-                    !shift.notifyAtStart && styles.optionChipDisabled,
-                  ]}>
-                  <Text
-                    style={[
-                      styles.optionChipText,
-                      shift.notifyMinutesBefore === minutes && styles.optionChipTextActive,
-                    ]}>
-                    {minutes === 0 ? 'At start' : `${minutes}m`}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            {onDelete ? (
-              <Pressable accessibilityRole="button" onPress={onDelete} style={styles.deleteButton}>
-                <Ionicons name="trash-outline" size={16} color="#7D3C22" />
-                <Text style={styles.deleteButtonText}>Remove shift</Text>
-              </Pressable>
-            ) : null}
-
-            <Pressable accessibilityRole="button" onPress={onClose} style={styles.doneButton}>
-              <Text style={styles.doneButtonText}>Done</Text>
-            </Pressable>
-          </ScrollView>
+          ))}
         </View>
       </View>
 
+      {/* 2. Time */}
+      <View style={styles.section}>
+        <SectionTitle>Time</SectionTitle>
+        <View style={styles.timeRow}>
+          <TimeField label="Starts" value={shift.startTime} onPress={() => setTimePicker('start')} />
+          <TimeField
+            label="Ends"
+            value={shift.endTime}
+            note={span?.crossesMidnight ? 'next day' : undefined}
+            onPress={() => setTimePicker('end')}
+          />
+        </View>
+        <TimeBand segments={segments} height={12} showHours />
+        <Text variant="secondary" tone="muted">
+          {shiftDurationLabel(shift)}
+          {span?.crossesMidnight ? ' · crosses midnight' : ''}
+        </Text>
+      </View>
+
+      {/* 3. Dates */}
+      <View style={styles.section}>
+        <SectionTitle>Dates</SectionTitle>
+        <ListGroup>
+          <ListRow title="From" value={formatShortDate(shift.date)} chevron onPress={() => setDatePicker('from')} />
+          <ListRow title="Until" value={formatShortDate(shift.endDate)} chevron onPress={() => setDatePicker('until')} />
+        </ListGroup>
+        <View accessibilityRole="radiogroup" style={styles.wrapRow}>
+          {QUICK_RANGES.map((range) => {
+            const endDate = addDaysToDateKey(shift.date, range.days);
+            return (
+              <Chip
+                key={range.label}
+                label={range.label}
+                selected={shift.endDate === endDate}
+                onPress={() => onSave({ endDate })}
+              />
+            );
+          })}
+        </View>
+        <Text variant="secondary" tone="muted">
+          {dayCount} day{dayCount === 1 ? '' : 's'} · up to {MAX_SHIFT_RANGE_DAYS} days per shift
+        </Text>
+      </View>
+
+      {/* 4. Repeat days */}
+      <View style={styles.section}>
+        <SectionTitle>Repeat on</SectionTitle>
+        <WeekdaySelector weekdays={shift.weekdays} onChange={(weekdays) => onSave({ weekdays })} />
+      </View>
+
+      {/* 5. Reminders */}
+      <View style={styles.section}>
+        <SectionTitle>Reminders</SectionTitle>
+        <ListGroup>
+          <SwitchRow
+            title="Before it starts"
+            value={shift.notifyAtStart}
+            onValueChange={(notifyAtStart) => onSave({ notifyAtStart })}
+          />
+        </ListGroup>
+        {shift.notifyAtStart ? (
+          <View accessibilityRole="radiogroup" style={styles.wrapRow}>
+            {NOTIFY_BEFORE_OPTIONS.map((minutes) => (
+              <Chip
+                key={minutes}
+                label={minutes === 0 ? 'At start' : `${minutes} min`}
+                selected={shift.notifyMinutesBefore === minutes}
+                onPress={() => onSave({ notifyMinutesBefore: minutes })}
+              />
+            ))}
+          </View>
+        ) : null}
+        <ListGroup>
+          <SwitchRow
+            title="Before it ends"
+            subtitle="5 minutes before"
+            value={shift.notifyAtEnd}
+            onValueChange={(notifyAtEnd) => onSave({ notifyAtEnd })}
+          />
+        </ListGroup>
+      </View>
+
+      {/* More */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: moreOpen }}
+        onPress={() => setMoreOpen((open) => !open)}
+        style={({ pressed }) => [
+          styles.more,
+          { borderTopColor: theme.color.line },
+          pressed && { backgroundColor: theme.color.pressed },
+        ]}>
+        <Text weight="semibold" style={styles.moreLabel}>
+          More
+        </Text>
+        <Text variant="secondary" tone="muted" numberOfLines={1} style={styles.moreSummary}>
+          Name, notes, icon, colour
+        </Text>
+        <View style={{ transform: [{ rotate: moreOpen ? '180deg' : '0deg' }] }}>
+          <Icon name="chevron-down-outline" color={theme.color.inkMuted} size={20} />
+        </View>
+      </Pressable>
+
+      {moreOpen ? (
+        <Animated.View
+          entering={FadeIn.duration(motion.base).reduceMotion(ReduceMotion.System)}
+          style={styles.moreBody}>
+          <View style={styles.section}>
+            <Text nativeID="shift-name-label" variant="secondary" weight="semibold" tone="muted">
+              Name
+            </Text>
+            <TextInput
+              accessibilityLabel="Shift name"
+              accessibilityLabelledBy="shift-name-label"
+              autoCapitalize="sentences"
+              maxLength={60}
+              onChangeText={(name) => onSave({ name })}
+              placeholder="Morning shift"
+              placeholderTextColor={theme.color.inkMuted}
+              selectionColor={theme.color.ink}
+              style={inputStyle}
+              value={shift.name}
+            />
+          </View>
+
+          <View style={styles.section}>
+            <Text nativeID="shift-notes-label" variant="secondary" weight="semibold" tone="muted">
+              Notes
+            </Text>
+            <TextInput
+              accessibilityLabel="Notes"
+              accessibilityLabelledBy="shift-notes-label"
+              multiline
+              onChangeText={(notes) => onSave({ notes })}
+              placeholder="Ward B, relief at 14:00…"
+              placeholderTextColor={theme.color.inkMuted}
+              selectionColor={theme.color.ink}
+              style={[inputStyle, styles.notes]}
+              textAlignVertical="top"
+              value={shift.notes}
+            />
+          </View>
+
+          <View style={styles.section}>
+            <SectionTitle>Icon</SectionTitle>
+            <View accessibilityRole="radiogroup" style={styles.wrapRow}>
+              <Chip
+                label="None"
+                selected={!chosenEmoji}
+                onPress={() => onSave({ emoji: getShiftKindPreset(shift.kind).emoji })}
+              />
+              {ICON_OPTIONS.map((emoji) => (
+                <Chip key={emoji} label={emoji} selected={chosenEmoji === emoji} onPress={() => onSave({ emoji })} />
+              ))}
+            </View>
+            <TextInput
+              accessibilityLabel="Type any emoji"
+              maxLength={8}
+              onChangeText={(emoji) =>
+                onSave({ emoji: emoji.trim() ? emoji : getShiftKindPreset(shift.kind).emoji })
+              }
+              placeholder="Or type any emoji"
+              placeholderTextColor={theme.color.inkMuted}
+              selectionColor={theme.color.ink}
+              style={inputStyle}
+              value={chosenEmoji ?? ''}
+            />
+          </View>
+
+          <View style={styles.section}>
+            <SectionTitle>Colour</SectionTitle>
+            <View accessibilityRole="radiogroup" style={styles.wrapRow}>
+              <Chip
+                label="Match type"
+                dotColor={theme.shift[kindColorKey]}
+                selected={isAutoColor}
+                onPress={() => onSave({ color: getShiftKindPreset(shift.kind).color })}
+              />
+              {SHIFT_SWATCH_KEYS.map((key) => (
+                <Pressable
+                  key={key}
+                  accessibilityLabel={`Colour: ${key}`}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: storedSwatch === key }}
+                  hitSlop={4}
+                  onPress={() => onSave({ color: storedSwatchColor(key) })}
+                  style={({ pressed }) => [
+                    styles.swatch,
+                    { borderColor: storedSwatch === key ? theme.color.ink : 'transparent' },
+                    pressed && { opacity: 0.7 },
+                  ]}>
+                  <View style={[styles.swatchFill, { backgroundColor: theme.shift[key] }]} />
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        </Animated.View>
+      ) : null}
+
       <DatePickerSheet
-        visible={datePickerTarget !== null}
-        title={datePickerTarget === 'from' ? 'Choose start date' : 'Choose end date'}
-        value={datePickerTarget === 'from' ? shift.date : shift.endDate}
-        onClose={() => setDatePickerTarget(null)}
+        visible={datePicker !== null}
+        title={datePicker === 'from' ? 'From' : 'Until'}
+        value={datePicker === 'from' ? shift.date : shift.endDate}
+        onClose={() => setDatePicker(null)}
         onConfirm={(dateKey) => {
-          if (datePickerTarget === 'from') {
+          if (datePicker === 'from') {
             const patch: Partial<RosterShift> = { date: dateKey };
             if (compareDateKeys(dateKey, shift.endDate) > 0) {
               patch.endDate = dateKey;
@@ -285,223 +366,128 @@ export function ShiftEditorModal({
           } else {
             onSave({ endDate: dateKey });
           }
-          setDatePickerTarget(null);
+          setDatePicker(null);
         }}
       />
-    </Modal>
+
+      <TimePickerSheet
+        visible={timePicker !== null}
+        title={timePicker === 'start' ? 'Starts' : 'Ends'}
+        editing={timePicker ?? 'start'}
+        value={timePicker === 'end' ? shift.endTime : shift.startTime}
+        pairedTime={timePicker === 'end' ? shift.startTime : shift.endTime}
+        color={color}
+        onClose={() => setTimePicker(null)}
+        onConfirm={(time) => {
+          if (timePicker === 'start') {
+            onSave({ startTime: time, ...applyStartTimeAutoStyle(time, shift) });
+          } else {
+            onSave({ endTime: time });
+          }
+          setTimePicker(null);
+        }}
+      />
+    </Sheet>
+  );
+}
+
+function TimeField({
+  label,
+  value,
+  note,
+  onPress,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityHint="Opens the time picker"
+      accessibilityLabel={`${label} ${value}${note ? `, ${note}` : ''}`}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.timeField,
+        { borderColor: theme.color.line },
+        pressed && { backgroundColor: theme.color.pressed },
+      ]}>
+      <Text variant="secondary" tone="muted">
+        {label}
+        {note ? ` · ${note}` : ''}
+      </Text>
+      <Text variant="display" tabular>
+        {value}
+      </Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    backgroundColor: 'rgba(4, 18, 15, 0.55)',
+  spacer: {
     flex: 1,
-    justifyContent: 'flex-end',
   },
-  sheet: {
-    backgroundColor: '#F6EFE5',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    maxHeight: '92%',
-    paddingBottom: 24,
+  section: {
+    gap: space.sm,
   },
-  handle: {
-    alignSelf: 'center',
-    backgroundColor: '#D0D9D4',
-    borderRadius: 999,
-    height: 5,
-    marginTop: 10,
-    width: 44,
-  },
-  content: {
-    gap: 12,
-    paddingHorizontal: 22,
-    paddingTop: 16,
-  },
-  heroRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 14,
-    marginBottom: 4,
-  },
-  heroEmojiWrap: {
-    alignItems: 'center',
-    borderRadius: 18,
-    height: 64,
-    justifyContent: 'center',
-    width: 64,
-  },
-  heroEmoji: {
-    fontSize: 34,
-  },
-  heroCopy: {
-    flex: 1,
-    gap: 4,
-  },
-  title: {
-    color: '#112A24',
-    fontFamily: Fonts.rounded,
-    fontSize: 24,
-  },
-  heroHint: {
-    color: '#6A756F',
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  label: {
-    color: '#6A756F',
-    fontFamily: Fonts.mono,
-    fontSize: 12,
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-  },
-  kindRow: {
+  wrapRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
+    gap: space.sm,
   },
-  kindChip: {
-    alignItems: 'center',
-    backgroundColor: '#E4EDE8',
-    borderRadius: 14,
-    minWidth: 72,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-  },
-  kindChipActive: {
-    backgroundColor: '#112A24',
-  },
-  kindChipEmoji: {
-    fontSize: 22,
-  },
-  kindChipText: {
-    color: '#112A24',
-    fontFamily: Fonts.rounded,
-    fontSize: 12,
-    marginTop: 4,
-  },
-  kindChipTextActive: {
-    color: '#F6EFE5',
-  },
-  emojiRow: {
+  timeRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+    gap: space.md,
   },
-  emojiChip: {
+  timeField: {
+    borderRadius: radius.control,
+    borderWidth: StyleSheet.hairlineWidth * 2,
+    flex: 1,
+    gap: 2,
+    minHeight: 72,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.sm,
+  },
+  input: {
+    ...typeScale.body,
+    borderRadius: radius.control,
+    fontFamily: fontFamilies.regular,
+    minHeight: 48,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+  },
+  notes: {
+    minHeight: 88,
+  },
+  more: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#D6E7DF',
-    borderRadius: 12,
-    borderWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexDirection: 'row',
+    gap: space.md,
+    minHeight: 56,
+  },
+  moreLabel: {
+    flexShrink: 0,
+  },
+  moreSummary: {
+    flex: 1,
+  },
+  moreBody: {
+    gap: space.xl,
+  },
+  swatch: {
+    alignItems: 'center',
+    borderRadius: radius.control,
+    borderWidth: 2,
     height: 44,
     justifyContent: 'center',
     width: 44,
   },
-  emojiChipActive: {
-    borderColor: '#112A24',
-    borderWidth: 2,
-  },
-  emojiChipText: {
-    fontSize: 22,
-  },
-  dateHint: {
-    color: '#6A756F',
-    fontSize: 14,
-    marginTop: -4,
-  },
-  rangeCapHint: {
-    color: '#8FA89C',
-    fontSize: 12,
-    marginTop: -4,
-  },
-  input: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#D6E7DF',
-    borderRadius: 14,
-    borderWidth: 1,
-    color: '#112A24',
-    fontFamily: Fonts.mono,
-    fontSize: 18,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  notesInput: {
-    fontFamily: Fonts.rounded,
-    fontSize: 15,
-    minHeight: 84,
-    textAlignVertical: 'top',
-  },
-  timeRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  timeField: {
-    flex: 1,
-    gap: 6,
-  },
-  paletteRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  paletteSwatch: {
-    borderRadius: 999,
-    height: 32,
-    width: 32,
-  },
-  paletteSwatchActive: {
-    borderColor: '#112A24',
-    borderWidth: 3,
-  },
-  optionRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  optionChip: {
-    backgroundColor: '#E4EDE8',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  optionChipActive: {
-    backgroundColor: '#112A24',
-  },
-  optionChipDisabled: {
-    opacity: 0.45,
-  },
-  optionChipText: {
-    color: '#112A24',
-    fontFamily: Fonts.rounded,
-    fontSize: 14,
-  },
-  optionChipTextActive: {
-    color: '#F6EFE5',
-  },
-  deleteButton: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    gap: 8,
-    justifyContent: 'center',
-    marginTop: 8,
-    paddingVertical: 10,
-  },
-  deleteButtonText: {
-    color: '#7D3C22',
-    fontFamily: Fonts.rounded,
-    fontSize: 16,
-  },
-  doneButton: {
-    alignItems: 'center',
-    backgroundColor: '#112A24',
-    borderRadius: 16,
-    marginTop: 8,
-    paddingVertical: 14,
-  },
-  doneButtonText: {
-    color: '#F6EFE5',
-    fontFamily: Fonts.rounded,
-    fontSize: 17,
+  swatchFill: {
+    borderRadius: radius.band,
+    height: 28,
+    width: 28,
   },
 });

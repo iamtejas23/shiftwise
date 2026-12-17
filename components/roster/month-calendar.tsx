@@ -1,130 +1,148 @@
-import { AppIcon as Ionicons } from '@/components/ui/app-icon';
-import { FestivalIcon } from '@/components/holidays/festival-icon';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useMemo } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 
+import { FestivalIcon } from '@/components/holidays/festival-icon';
+import { Icon } from '@/components/ui/icon';
+import { Text } from '@/components/ui/text';
+import { TimeBand, type BandSegment } from '@/components/ui/time-band';
 import { WEEKDAY_HEADERS } from '@/constants/roster';
-import { AppColors } from '@/constants/app-ui';
-import {
-  buildMonthGrid,
-  formatDateKey,
-  formatDayHeading,
-  formatMonthYear,
-} from '@/lib/roster-dates';
-import { Fonts } from '@/constants/theme';
+import { radius, space, touch } from '@/constants/tokens';
+import { useTheme } from '@/hooks/use-theme';
+import { buildMonthGrid, formatDateKey, formatDayHeading, formatMonthYear } from '@/lib/roster-dates';
+import { daySegments, resolveShiftColor } from '@/lib/shift-display';
+import type { RosterShift } from '@/types/roster';
 
 type MonthCalendarProps = {
+  year: number;
   month: number;
+  selectedDateKey: string;
+  onSelectDate: (dateKey: string) => void;
+  onPrevMonth: () => void;
+  onNextMonth: () => void;
+  /** When given, each cell shows a small 24-hour bar of that day's shifts. */
+  shifts?: RosterShift[];
   holidayIconsByDate?: Record<string, string[]>;
   holidayNamesByDate?: Record<string, string[]>;
-  onNextMonth: () => void;
-  onPrevMonth: () => void;
-  onSelectDate: (dateKey: string) => void;
-  primaryEmojiByDate: Record<string, string>;
-  selectedDateKey: string;
-  shiftCountByDate: Record<string, number>;
-  showShiftMarkers?: boolean;
-  year: number;
 };
 
 export function MonthCalendar({
+  year,
   month,
+  selectedDateKey,
+  onSelectDate,
+  onPrevMonth,
+  onNextMonth,
+  shifts,
   holidayIconsByDate = {},
   holidayNamesByDate = {},
-  onNextMonth,
-  onPrevMonth,
-  onSelectDate,
-  primaryEmojiByDate,
-  selectedDateKey,
-  shiftCountByDate,
-  showShiftMarkers = true,
-  year,
 }: MonthCalendarProps) {
+  const theme = useTheme();
   const todayKey = formatDateKey(new Date());
-  const cells = buildMonthGrid(year, month);
+  const cells = useMemo(() => buildMonthGrid(year, month), [year, month]);
+  const monthLabel = formatMonthYear(year, month);
+
+  const bandsByDate = useMemo(() => {
+    const map: Record<string, BandSegment[]> = {};
+    if (!shifts) {
+      return map;
+    }
+    for (const cell of cells) {
+      map[cell.dateKey] = daySegments(shifts, cell.dateKey).map((segment, index) => ({
+        key: `${segment.shift.id}-${index}`,
+        start: segment.start,
+        end: segment.end,
+        color: resolveShiftColor(segment.shift, theme),
+        fromPreviousDay: segment.fromPreviousDay,
+        intoNextDay: segment.intoNextDay,
+        muted: !segment.shift.enabled,
+      }));
+    }
+    return map;
+  }, [cells, shifts, theme]);
 
   return (
-    <View style={styles.card}>
-      <View style={styles.monthHeader}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Previous month"
-          onPress={onPrevMonth}
-          style={styles.monthNav}>
-          <Ionicons name="chevron-back" size={20} color="#112A24" />
-        </Pressable>
-        <Text style={styles.monthTitle}>{formatMonthYear(year, month)}</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Next month"
-          onPress={onNextMonth}
-          style={styles.monthNav}>
-          <Ionicons name="chevron-forward" size={20} color="#112A24" />
-        </Pressable>
+    <View style={styles.wrap}>
+      <View style={styles.header}>
+        <Text accessibilityRole="header" variant="title" style={styles.monthTitle}>
+          {monthLabel}
+        </Text>
+        <NavButton label="Previous month" icon="chevron-back-outline" onPress={onPrevMonth} />
+        <NavButton label="Next month" icon="chevron-forward-outline" onPress={onNextMonth} />
       </View>
 
-      <View style={styles.weekdayRow}>
+      <View style={styles.row} importantForAccessibility="no-hide-descendants">
         {WEEKDAY_HEADERS.map((label) => (
-          <Text key={label} style={styles.weekdayLabel}>
-            {label}
+          <Text key={label} variant="label" tone="muted" align="center" style={styles.cell}>
+            {label.slice(0, 1)}
           </Text>
         ))}
       </View>
 
       <View style={styles.grid}>
-        {cells.map((cell, index) => {
+        {cells.map((cell) => {
           const isSelected = cell.dateKey === selectedDateKey;
           const isToday = cell.dateKey === todayKey;
-          const shiftCount = shiftCountByDate[cell.dateKey] ?? 0;
-          const emoji = primaryEmojiByDate[cell.dateKey];
+          const bands = bandsByDate[cell.dateKey] ?? [];
           const holidayNames = holidayNamesByDate[cell.dateKey] ?? [];
-          const holidayIcons = holidayIconsByDate[cell.dateKey] ?? [];
+          const holidayIcon = (holidayIconsByDate[cell.dateKey] ?? []).find(Boolean);
+          const shiftCount = bands.filter((band) => !band.fromPreviousDay).length;
+
+          const a11y = [
+            formatDayHeading(cell.dateKey),
+            isToday ? 'today' : null,
+            shifts ? (shiftCount ? `${shiftCount} shift${shiftCount === 1 ? '' : 's'}` : 'no shifts') : null,
+            holidayNames.length ? `holiday: ${holidayNames.join(', ')}` : null,
+          ]
+            .filter(Boolean)
+            .join(', ');
 
           return (
             <Pressable
-              key={`${cell.dateKey}-${index}`}
+              key={cell.dateKey}
               accessibilityRole="button"
-              accessibilityLabel={`${formatDayHeading(cell.dateKey)}${
-                shiftCount > 0 ? `, ${shiftCount} shift${shiftCount === 1 ? '' : 's'}` : ', no shifts'
-              }${holidayNames.length ? `, holiday: ${holidayNames.join(', ')}` : ''}`}
+              accessibilityLabel={a11y}
               accessibilityState={{ selected: isSelected }}
               onPress={() => onSelectDate(cell.dateKey)}
-              style={[
-                styles.dayCell,
-                !cell.inMonth && styles.dayCellOutside,
-                isSelected && styles.dayCellSelected,
-                isToday && !isSelected && styles.dayCellToday,
+              style={({ pressed }) => [
+                styles.cell,
+                styles.day,
+                isSelected && { backgroundColor: theme.color.ink },
+                !isSelected && pressed && { backgroundColor: theme.color.pressed },
               ]}>
-              <Text
-                style={[
-                  styles.dayNumber,
-                  !cell.inMonth && styles.dayNumberOutside,
-                  isSelected && styles.dayNumberSelected,
-                ]}>
-                {cell.day}
-              </Text>
-              {(showShiftMarkers && shiftCount > 0) || holidayNames.length > 0 ? (
-                <View style={styles.markerRow}>
-                  {showShiftMarkers && shiftCount > 0 ? (
-                    <Text style={[styles.dayEmoji, isSelected && styles.dayEmojiSelected]}>
-                      {emoji ?? '•'}
-                    </Text>
-                  ) : null}
-                  {showShiftMarkers && shiftCount > 1 ? (
-                    <Text style={[styles.moreCount, isSelected && styles.dayEmojiSelected]}>
-                      +{shiftCount - 1}
-                    </Text>
-                  ) : null}
-                  {holidayNames.length > 0 ? (
-                    holidayIcons[0] ? (
-                      <FestivalIcon icon={holidayIcons[0]} size={14} />
-                    ) : (
-                      <View style={styles.holidayDot} />
-                    )
-                  ) : null}
+              <View style={styles.dayTop}>
+                <Text
+                  variant="body"
+                  weight={isToday || isSelected ? 'semibold' : 'regular'}
+                  tone={isSelected ? 'onInk' : cell.inMonth ? 'ink' : 'muted'}
+                  tabular
+                  maxFontSizeMultiplier={1.3}
+                  style={[
+                    isToday && !isSelected && [styles.todayNumber, { borderColor: theme.color.ink }],
+                  ]}>
+                  {cell.day}
+                </Text>
+                {holidayIcon ? (
+                  <View style={styles.holidayArt}>
+                    <FestivalIcon icon={holidayIcon} size={14} />
+                  </View>
+                ) : holidayNames.length ? (
+                  <View
+                    style={[
+                      styles.holidayMark,
+                      { backgroundColor: isSelected ? theme.color.onInk : theme.color.ink },
+                    ]}
+                  />
+                ) : null}
+              </View>
+              {shifts ? (
+                <View
+                  style={[
+                    styles.bandWrap,
+                    isSelected && { backgroundColor: theme.color.surface, borderRadius: radius.band },
+                  ]}>
+                  <TimeBand segments={bands} height={4} />
                 </View>
-              ) : (
-                <View style={styles.dotSpacer} />
-              )}
+              ) : null}
             </Pressable>
           );
         })}
@@ -133,104 +151,93 @@ export function MonthCalendar({
   );
 }
 
+function NavButton({
+  label,
+  icon,
+  onPress,
+}: {
+  label: string;
+  icon: 'chevron-back-outline' | 'chevron-forward-outline';
+  onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityLabel={label}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.nav, pressed && { backgroundColor: theme.color.pressed }]}>
+      <Icon name={icon} color={theme.color.ink} />
+    </Pressable>
+  );
+}
+
+const CELL = `${100 / 7}%` as const;
+
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: AppColors.card,
-    borderRadius: 22,
-    gap: 10,
-    padding: 16,
+  wrap: {
+    gap: space.sm,
   },
-  monthHeader: {
+  header: {
     alignItems: 'center',
     flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  monthNav: {
-    alignItems: 'center',
-    backgroundColor: '#E4EDE8',
-    borderRadius: 999,
-    height: 36,
-    justifyContent: 'center',
-    width: 36,
   },
   monthTitle: {
-    color: '#112A24',
-    fontFamily: Fonts.rounded,
-    fontSize: 20,
-  },
-  weekdayRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: 4,
-  },
-  weekdayLabel: {
-    color: '#8FA89C',
     flex: 1,
-    fontFamily: Fonts.mono,
-    fontSize: 11,
-    letterSpacing: 0.4,
-    textAlign: 'center',
-    textTransform: 'uppercase',
+  },
+  nav: {
+    alignItems: 'center',
+    borderRadius: radius.control,
+    height: touch.min,
+    justifyContent: 'center',
+    width: touch.min,
+  },
+  row: {
+    flexDirection: 'row',
   },
   grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    rowGap: space.xs,
   },
-  dayCell: {
+  cell: {
+    width: CELL,
+  },
+  day: {
     alignItems: 'center',
-    borderRadius: 12,
-    height: 46,
+    borderRadius: radius.control,
+    gap: space.xs,
     justifyContent: 'center',
-    marginVertical: 2,
-    width: `${100 / 7}%`,
+    minHeight: 52,
+    paddingBottom: space.sm,
+    paddingHorizontal: space.xs,
+    paddingTop: space.xs,
   },
-  dayCellOutside: {
-    opacity: 0.45,
-  },
-  dayCellSelected: {
-    backgroundColor: AppColors.accent,
-  },
-  dayCellToday: {
-    borderColor: AppColors.accentGreen,
-    borderWidth: 1,
-  },
-  dayNumber: {
-    color: '#112A24',
-    fontFamily: Fonts.mono,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  dayNumberOutside: {
-    color: '#9AA89F',
-  },
-  dayNumberSelected: {
-    color: '#F6EFE5',
-  },
-  markerRow: {
+  dayTop: {
     alignItems: 'center',
-    flexDirection: 'row',
-    gap: 2,
-    marginTop: 1,
+    justifyContent: 'center',
+    minHeight: 28,
+    width: '100%',
   },
-  dayEmoji: {
-    fontSize: 12,
+  todayNumber: {
+    borderBottomWidth: 2,
+    paddingHorizontal: 2,
   },
-  dayEmojiSelected: {
-    opacity: 0.95,
+  holidayArt: {
+    position: 'absolute',
+    right: -2,
+    top: -2,
   },
-  moreCount: {
-    color: '#6A756F',
-    fontFamily: Fonts.mono,
-    fontSize: 9,
-    fontWeight: '700',
+  holidayMark: {
+    borderRadius: radius.band,
+    height: 4,
+    position: 'absolute',
+    right: 2,
+    top: 2,
+    width: 4,
   },
-  holidayDot: {
-    backgroundColor: '#E46E42',
-    borderRadius: 3,
-    height: 5,
-    width: 5,
-  },
-  dotSpacer: {
-    height: 14,
+  bandWrap: {
+    padding: 1,
+    width: '100%',
   },
 });

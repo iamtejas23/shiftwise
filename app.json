@@ -66,9 +66,9 @@
           "image": "./assets/images/android-icon-foreground.png",
           "imageWidth": 220,
           "resizeMode": "contain",
-          "backgroundColor": "#F5F2E9",
+          "backgroundColor": "#F3F5F8",
           "dark": {
-            "backgroundColor": "#102A27"
+            "backgroundColor": "#0E1320"
           }
         }
       ],
