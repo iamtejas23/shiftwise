@@ -5,6 +5,7 @@ import { getShiftKindPreset } from '@/constants/shift-style';
 import { formatDateKey, parseDateKey } from '@/lib/roster-dates';
 import { normalizeShiftDateRange } from '@/lib/roster-shift-dates';
 import { ALL_WEEKDAYS, isWeekdayValue, normalizeWeekdays } from '@/lib/roster-weekdays';
+import { createShiftId } from '@/lib/shift-id';
 import { inferShiftKindFromName, inferShiftKindFromStartTime } from '@/lib/shift-style';
 import type { LegacyRosterShift, RosterData, RosterShift, ShiftKind, Weekday } from '@/types/roster';
 
@@ -65,13 +66,33 @@ function migrateLegacyShift(shift: LegacyRosterShift, index: number): RosterShif
   );
 }
 
+/** "9:00" becomes "09:00", "24:00" becomes "00:00"; anything else that is not a real time uses the fallback. */
+export function normalizeTimeString(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!match) {
+    return fallback;
+  }
+  const hour = Number.parseInt(match[1], 10);
+  const minute = Number.parseInt(match[2], 10);
+  if (hour === 24 && minute === 0) {
+    return '00:00';
+  }
+  if (hour > 23 || minute > 59) {
+    return fallback;
+  }
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
 function normalizeShift(shift: Partial<RosterShift>, index: number): RosterShift {
   const defaults = createDefaultRosterShifts();
   const fallback = defaults[index % defaults.length];
   const date =
     typeof shift.date === 'string' && parseDateKey(shift.date) ? shift.date : fallback.date;
 
-  const startTime = typeof shift.startTime === 'string' ? shift.startTime : fallback.startTime;
+  const startTime = normalizeTimeString(shift.startTime, fallback.startTime);
   const name = typeof shift.name === 'string' && shift.name.trim() ? shift.name.trim() : fallback.name;
   const kind =
     isShiftKind(shift.kind)
@@ -91,7 +112,7 @@ function normalizeShift(shift: Partial<RosterShift>, index: number): RosterShift
     date: range.date,
     endDate: range.endDate,
     startTime,
-    endTime: typeof shift.endTime === 'string' ? shift.endTime : fallback.endTime,
+    endTime: normalizeTimeString(shift.endTime, fallback.endTime),
     kind,
     emoji:
       typeof shift.emoji === 'string' && shift.emoji.trim() ? shift.emoji.trim() : preset.emoji,
@@ -112,8 +133,9 @@ function normalizeShift(shift: Partial<RosterShift>, index: number): RosterShift
 
 export function normalizeRosterFromPartial(parsed: Partial<RosterData>): RosterData {
   const defaults = getDefaultRoster();
+  // An empty list is a roster the user cleared, not missing data: keep it empty.
   const shifts =
-    Array.isArray(parsed.shifts) && parsed.shifts.length > 0
+    Array.isArray(parsed.shifts)
       ? parsed.shifts.map((shift, index) =>
           migrateLegacyShift(shift as LegacyRosterShift, index)
         )
@@ -157,7 +179,7 @@ export async function saveRosterData(data: RosterData): Promise<void> {
 export function createEmptyShift(existingCount: number, date: string): RosterShift {
   return normalizeShift(
     {
-      id: `shift-${Date.now()}`,
+      id: createShiftId(),
       name: `Shift ${existingCount + 1}`,
       date,
       endDate: date,

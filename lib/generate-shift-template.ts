@@ -2,6 +2,7 @@ import { SHIFT_TEMPLATE_WEEKS, getShiftTemplate, type ShiftTemplateId } from '@/
 import { parseDateKey } from '@/lib/roster-dates';
 import { addDaysToDateKey } from '@/lib/roster-shift-dates';
 import { ALL_WEEKDAYS, isWeekdayValue } from '@/lib/roster-weekdays';
+import { createShiftId } from '@/lib/shift-id';
 import type { RosterShift, Weekday } from '@/types/roster';
 
 export type BuildShiftTemplateArgs = {
@@ -56,7 +57,7 @@ export function buildShiftFromTemplate({
   const endDateKey = addDaysToDateKey(startDateKey, SHIFT_TEMPLATE_WEEKS * 7 - 1);
 
   return {
-    id: `template-${templateId}-${Date.now()}`,
+    id: createShiftId(`template-${templateId}`),
     name: `${template.label} shift (2 weeks)`,
     date: startDateKey,
     endDate: endDateKey,
@@ -111,7 +112,7 @@ export function buildRotatingAllTemplateShifts(
   weekOffDays: Weekday[]
 ): RosterShift[] {
   const workDays = listWorkDayKeysInTemplateRange(startDateKey, weekOffDays);
-  const batchId = Date.now();
+  const batchId = createShiftId('template-rotate');
 
   return workDays.map((dateKey, index) => {
     const templateId = ROTATING_TEMPLATE_ORDER[index % ROTATING_TEMPLATE_ORDER.length];
@@ -120,7 +121,7 @@ export function buildRotatingAllTemplateShifts(
     const weekday = (date?.getDay() ?? 0) as Weekday;
 
     return {
-      id: `template-rotate-${batchId}-${index}`,
+      id: `${batchId}-${index}`,
       name: `${template.label} shift`,
       date: dateKey,
       endDate: dateKey,

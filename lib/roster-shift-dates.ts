@@ -62,3 +62,12 @@ export function addDaysToDateKey(dateKey: string, days: number) {
   date.setDate(date.getDate() + days);
   return formatDateKey(date);
 }
+
+/** Keeps the end date within the 62 days a shift can cover, so what the editor shows is what runs. */
+export function clampShiftDateRange(date: string, endDate: string) {
+  const range = normalizeShiftDateRange(date, endDate);
+  const lastAllowed = addDaysToDateKey(range.date, MAX_SHIFT_RANGE_DAYS - 1);
+  return compareDateKeys(range.endDate, lastAllowed) > 0
+    ? { date: range.date, endDate: lastAllowed }
+    : range;
+}

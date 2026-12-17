@@ -63,7 +63,10 @@ export default function RosterScreen() {
     const date = new Date(viewYear, viewMonth + delta, 1);
     setViewYear(date.getFullYear());
     setViewMonth(date.getMonth());
-    setSelectedDateKey(formatDateKey(date));
+    // Coming back to the current month selects today rather than the 1st.
+    const isCurrentMonth =
+      date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth();
+    setSelectedDateKey(formatDateKey(isCurrentMonth ? now : date));
   }
 
   function selectDate(dateKey: string) {
@@ -141,6 +144,7 @@ export default function RosterScreen() {
         year={viewYear}
         month={viewMonth}
         selectedDateKey={selectedDateKey}
+        todayKey={formatDateKey(now)}
         shifts={shifts}
         holidayIconsByDate={holidayIconsByDate}
         holidayNamesByDate={holidayNamesByDate}

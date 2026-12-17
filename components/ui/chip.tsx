@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import type { ReactNode } from 'react';
+import { Pressable, StyleSheet } from 'react-native';
 
 import { Text } from '@/components/ui/text';
 import { radius, space } from '@/constants/tokens';
@@ -8,8 +9,8 @@ type ChipProps = {
   label: string;
   selected?: boolean;
   onPress: () => void;
-  /** A shift colour swatch shown before the label. */
-  dotColor?: string;
+  /** Shown before the label, e.g. a shift icon. */
+  leading?: ReactNode;
   disabled?: boolean;
   /** Use 'radio' inside a single-choice group, 'checkbox' for multi-select. */
   role?: 'radio' | 'checkbox' | 'button';
@@ -24,7 +25,7 @@ export function Chip({
   label,
   selected = false,
   onPress,
-  dotColor,
+  leading,
   disabled,
   role = 'radio',
   accessibilityLabel,
@@ -53,7 +54,7 @@ export function Chip({
         pressed && selected && styles.pressedSelected,
         disabled && styles.disabled,
       ]}>
-      {dotColor ? <View style={[styles.dot, { backgroundColor: dotColor }]} /> : null}
+      {leading}
       <Text
         variant="secondary"
         weight="medium"
@@ -81,11 +82,6 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexBasis: 0,
     paddingHorizontal: space.sm,
-  },
-  dot: {
-    borderRadius: radius.band,
-    height: 10,
-    width: 10,
   },
   pressedSelected: {
     opacity: 0.85,

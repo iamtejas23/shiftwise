@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Chip } from '@/components/ui/chip';
 import { ListGroup, ListRow } from '@/components/ui/list-row';
 import { Sheet } from '@/components/ui/sheet';
+import { ShiftKindIcon } from '@/components/ui/shift-icon';
 import { Text } from '@/components/ui/text';
 import { TimeBand } from '@/components/ui/time-band';
 import { SHIFT_TEMPLATES, SHIFT_TEMPLATE_WEEKS, type ShiftTemplateId } from '@/constants/shift-templates';
@@ -135,7 +136,10 @@ function TemplatesBody({
           return (
             <View key={template.id} style={styles.templateRow}>
               <View style={styles.templateCopy}>
-                <Text weight="semibold">{template.label}</Text>
+                <View style={styles.templateName}>
+                  <ShiftKindIcon kind={template.kind} color={color} size={20} />
+                  <Text weight="semibold">{template.label}</Text>
+                </View>
                 <Text variant="secondary" tone="muted" tabular>
                   {template.startTime} – {template.endTime}
                 </Text>
@@ -197,6 +201,11 @@ export function TemplatesSheet({ visible, ...rest }: TemplatesSheetProps) {
 }
 
 const styles = StyleSheet.create({
+  templateName: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: space.sm,
+  },
   block: {
     gap: space.sm,
   },

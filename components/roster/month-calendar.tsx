@@ -23,6 +23,8 @@ type MonthCalendarProps = {
   shifts?: RosterShift[];
   holidayIconsByDate?: Record<string, string[]>;
   holidayNamesByDate?: Record<string, string[]>;
+  /** Today's date key from a live clock, so the highlight moves at midnight. */
+  todayKey?: string;
 };
 
 export function MonthCalendar({
@@ -35,9 +37,10 @@ export function MonthCalendar({
   shifts,
   holidayIconsByDate = {},
   holidayNamesByDate = {},
+  todayKey: todayKeyProp,
 }: MonthCalendarProps) {
   const theme = useTheme();
-  const todayKey = formatDateKey(new Date());
+  const todayKey = todayKeyProp ?? formatDateKey(new Date());
   const cells = useMemo(() => buildMonthGrid(year, month), [year, month]);
   const monthLabel = formatMonthYear(year, month);
 

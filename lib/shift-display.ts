@@ -175,7 +175,7 @@ function occurrenceOn(shift: RosterShift, dateKey: string): ShiftOccurrence | nu
 export function findCurrentOrNextShift(
   shifts: RosterShift[],
   now: Date,
-  horizonDays = 62
+  horizonDays = 400
 ): { occurrence: ShiftOccurrence; isNow: boolean } | null {
   const enabled = shifts.filter((shift) => shift.enabled);
   if (enabled.length === 0) {

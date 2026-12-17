@@ -16,6 +16,10 @@ export const STORAGE_KEYS = {
 
 export const REMINDER_SOURCE = 'reminder-afk';
 
+/** The ongoing lock-screen notification that shows a running or paused break. */
+export const BREAK_STATUS_SOURCE = 'break-status';
+export const BREAK_STATUS_STORAGE_KEY = '@reminder-afk/break-status';
+
 export const ANDROID_NOTIFICATION_CHANNELS = {
   silentQuiet: 'afk-reminders-silent-quiet',
   silentVibrate: 'afk-reminders-silent-vibrate',
